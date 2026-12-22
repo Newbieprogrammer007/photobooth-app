@@ -39,6 +39,7 @@ export function openEditor(work, defaultName) {
         .then(() => { if (--holesJobs === 0) holesBusy = false; if (list === slots) { schedulePreview(); setStatus(); } });
     }
     nameIn.value = defaultName;
+    $('edFixedBackground').checked = false;
 
     // ukuran tampilan
     const dispScale = Math.min(1, 1400 / Math.max(work.width, work.height));
@@ -328,7 +329,7 @@ export function openEditor(work, defaultName) {
       if (!slots.length) { setStatus(); status.textContent = 'Tambahkan minimal satu slot dulu.'; return; }
       // tunggu hanya kalau ada slot (yang masih dipakai) yang lubangnya belum siap
       if (holesBusy && slots.some(s => s.kind === 'photo' && !s.hole)) { status.textContent = 'Tunggu sebentar, latar foto sedang dipisahkan…'; await holesReady; }
-      close({ name: nameIn.value.trim() || defaultName, slots: sortSlots(finalSlots()) });
+      close({ name: nameIn.value.trim() || defaultName, slots: sortSlots(finalSlots()), fixedBackground: $('edFixedBackground').checked });
     };
     document.addEventListener('keydown', onKey);
 

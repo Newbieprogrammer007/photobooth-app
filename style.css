@@ -246,6 +246,33 @@ body:has(.crop-dialog[open]){overflow:hidden}
 
 .btn.cancel-frame{margin:0 0 12px}
 
+/* Latar di luar bingkai hasil */
+#bgOpen{margin:0 0 16px}
+#bgOpen svg{vertical-align:middle;margin-right:5px}
+body:has(#bgDialog[open]){overflow:hidden}
+#bgPreview{width:100%;height:100%;object-fit:contain}
+.bg-controls{display:flex;flex-direction:column;min-height:0;min-width:0}
+.bg-scroll{flex:1}
+.bg-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.bg-controls [data-bg]{display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px;border-radius:12px;border:2px solid #fed7aa;background:#fff7ed;color:inherit;font:700 .8rem/1.2 system-ui;cursor:pointer}
+.bg-controls [data-bg][aria-pressed=true]{border-color:var(--color-foreground);background:#ffedd5;box-shadow:0 0 0 2px var(--color-primary)}
+.bg-controls canvas{width:100%;height:70px;object-fit:contain;border-radius:7px;background:#f4e5d8}
+.bg-upload,.bg-actions,.bg-size,#bgColorRow{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.bg-upload{margin:12px 0 16px}
+#bgUpload{flex:1}
+#bgImage{width:60px;padding:2px}
+#bgImage canvas{height:42px;object-fit:cover}
+#bgColorRow,.bg-size{font-weight:700}
+#bgColorRow{margin-bottom:14px}
+#bgColor{height:40px;width:74px;cursor:pointer}
+#bgSize{width:100%;margin:0;accent-color:var(--color-primary);height:36px;cursor:pointer}
+.bg-actions{padding:10px 0 5px}
+.bg-actions .btn{min-width:0;padding:8px}
+@media(max-width:380px),(max-height:680px){
+  .bg-controls canvas{height:52px}
+  .bg-controls [data-bg]{font-size:.74rem}
+}
+
 /* Efek foto */
 body.land #fxOpen{display:none}
 #fxOpen svg{vertical-align:middle;margin-right:4px}
@@ -258,7 +285,7 @@ body:has(#fxDialog[open]){overflow:hidden}
 #fxPreview{object-fit:contain;width:100%;height:100%}
 #fxBody,.fx-dialog .filter-box{display:flex;flex-direction:column;min-height:0;min-width:0}
 .filter-box{container-type:inline-size}
-.fx-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:3px 2px 6px}
+.fx-scroll,.bg-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:3px 2px 6px}
 #fxDone{flex:none;margin:8px 0 5px}
 .fx-heading,.fx-compare,.fx-tabs{display:flex;align-items:center;gap:4px}
 .fx-heading{justify-content:space-between;margin-bottom:10px}
@@ -292,6 +319,9 @@ body:has(#fxDialog[open]){overflow:hidden}
 }
 @media(min-width:1000px) and (orientation:landscape){
   .fx-dialog[open]{width:min(960px,94vw);height:min(710px,90svh);grid-template-columns:1.1fr 1fr;grid-template-rows:minmax(0,1fr);gap:18px}
+}
+@media(min-width:560px) and (orientation:landscape){
+  #bgDialog[open]{width:min(900px,96vw);height:min(710px,95svh);grid-template-columns:1fr 1.25fr;grid-template-rows:minmax(0,1fr)}
 }
 
 /* Stiker */

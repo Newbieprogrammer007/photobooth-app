@@ -158,6 +158,10 @@
     <!-- Mode hasil -->
     <div id="resultPanel" hidden>
       <h2>Hasil foto</h2>
+      <button id="bgOpen" class="btn btn-secondary full" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+        <span id="bgLabel">Tambah latar belakang</span>
+      </button>
       <p class="hint">Ketuk foto untuk menggantinya dari galeri atau memotret ulang. Seret untuk menukar posisi.</p>
       <div class="result-actions">
         <button id="retakeBtn" class="btn btn-secondary" type="button" disabled>Ulang foto ini</button>
@@ -191,6 +195,42 @@
     </div>
   </section>
 </main>
+
+<dialog id="bgDialog" class="card fx-dialog" aria-labelledby="bgTitle">
+  <div class="fx-preview"><canvas id="bgPreview" aria-label="Pratinjau latar belakang"></canvas></div>
+  <div class="bg-controls">
+    <div class="bg-scroll">
+      <h2 id="bgTitle">Latar belakang</h2>
+      <div class="bg-choices" role="group" aria-label="Jenis latar">
+        <button type="button" data-bg="none">Tanpa latar</button>
+        <button type="button" data-bg="mono">Hitam putih</button>
+        <button type="button" data-bg="photo">Berwarna</button>
+        <button type="button" data-bg="solid">Polos</button>
+      </div>
+      <div class="bg-upload">
+        <button type="button" id="bgUpload" class="btn btn-small btn-secondary">Pilih gambar dari galeri</button>
+        <input id="bgFile" type="file" accept="image/*" hidden>
+        <button type="button" id="bgImage" data-bg="image" hidden aria-label="Pakai gambar pilihan"></button>
+      </div>
+      <p id="bgMessage" class="hint" role="status" hidden></p>
+      <label id="bgColorRow" hidden>Warna latar <input id="bgColor" type="color" value="#b3c9ab"></label>
+      <div id="bgOptions">
+        <h3>Susunan bingkai</h3>
+        <div class="fx-tabs" role="group" aria-label="Susunan bingkai">
+          <button type="button" data-arrange="straight">Tegak</button>
+          <button type="button" data-arrange="tilt">Miring</button>
+          <button type="button" data-arrange="pair">Kembar</button>
+        </div>
+        <label class="bg-size" for="bgSize">Ukuran bingkai <output id="bgPercent" for="bgSize"></output></label>
+        <input id="bgSize" type="range" min="60" max="110" step="1" value="100">
+      </div>
+    </div>
+    <div class="bg-actions">
+      <button id="bgCancel" class="btn" type="button">Batal</button>
+      <button id="bgSave" class="btn btn-primary" type="button">Terapkan</button>
+    </div>
+  </div>
+</dialog>
 
 <dialog id="fxDialog" class="card fx-dialog" aria-label="Efek foto">
   <div class="fx-preview"><canvas id="fxPreview" aria-label="Pratinjau efek foto"></canvas></div>
@@ -271,6 +311,7 @@
     <label class="slider">Kepekaan ketuk area <input id="edTol" type="range" min="5" max="80" value="28"></label>
     <label class="slider" id="edRotWrap">Putar slot <input id="edRot" type="range" min="-45" max="45" value="0" disabled></label>
     <label class="field">Nama bingkai <input id="edName" type="text" maxlength="40" value="Bingkai saya"></label>
+    <label><input type="checkbox" id="edFixedBackground"> Bingkai ini sudah punya latar belakang</label>
     <div class="editor-foot">
       <button id="edCancel" class="btn btn-ghost" type="button">Batal</button>
       <button id="edSave" class="btn btn-primary" type="button">Simpan bingkai</button>

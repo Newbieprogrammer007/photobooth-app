@@ -1,7 +1,7 @@
 // Animasi boomerang: setiap foto punya burst pendek (photo._burst, ~1 detik sebelum jepret).
 // Semua slot memutar burst-nya maju lalu mundur di dalam bingkai, lalu disimpan sebagai GIF
 // (gifenc dari CDN). Kalau GIF gagal, dipakai video WebM/MP4 dari MediaRecorder.
-import { renderToCanvas } from './render.js';
+import { resultCanvas } from './background.js';
 
 const GIFENC_URL = 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js';
 export const ANIM_SIDE = 720;
@@ -29,7 +29,7 @@ export async function renderFrames(frame, photos, opts, onProgress) {
   for (let j = 0; j < idx.length; j++) {
     const k = idx[j];
     if (!cache.has(k)) {
-      cache.set(k, renderToCanvas(frame, ANIM_SIDE, { ...opts, sources: sourcesAt(photos, k, n), numbers: false }));
+      cache.set(k, resultCanvas(frame, ANIM_SIDE, { ...opts, sources: sourcesAt(photos, k, n), numbers: false }));
       await tick();
     }
     out.push(cache.get(k));

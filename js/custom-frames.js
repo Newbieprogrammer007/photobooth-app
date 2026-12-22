@@ -616,7 +616,7 @@ export async function saveCustom(rec) {
   });
   const overlay = buildOverlay(rec.work, rec.slots);
   const [imageBlob, overlayBlob] = await Promise.all([toBlob(rec.work), toBlob(overlay)]);
-  const stored = { id: rec.id, name: rec.name, w: rec.work.width, h: rec.work.height, slots, imageBlob, overlayBlob, created: Date.now() };
+  const stored = { id: rec.id, name: rec.name, w: rec.work.width, h: rec.work.height, fixedBackground: !!rec.fixedBackground, slots, imageBlob, overlayBlob, created: Date.now() };
   await dbPut(stored);
   return toFrame(stored, overlay, rec.slots);
 }
@@ -647,7 +647,7 @@ export async function loadCustomFrames() {
 function toFrame(rec, overlay, slots) {
   return {
     id: rec.id, name: rec.name, category: CUSTOM_CATEGORY, custom: true,
-    w: rec.w, h: rec.h, overlay,
+    w: rec.w, h: rec.h, overlay, fixedBackground: !!rec.fixedBackground,
     slots: slots.map(s => ({ ...s, r: 0 })),
   };
 }

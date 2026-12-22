@@ -46,7 +46,12 @@ const card = (pad, bottom, color = '#fff', extra = {}) => ({ pad, bottom, color,
 
 // ---------- Bingkai ----------
 export const FRAMES = [];
-function add(f) { FRAMES.push(f); }
+function add(f) {
+  // Warna dan ornamen strip adalah bagian kertas cetak. Desain dengan
+  // latar di luar cetakan sudah merupakan komposisi utuh.
+  if (f.category === 'Estetik') f.fixedBackground = true;
+  FRAMES.push(f);
+}
 
 // ===== Klasik =====
 {
@@ -145,7 +150,7 @@ add({ id: 'pesta-balon', name: 'Pesta Balon', category: 'Ulang Tahun', w: 800, h
       .forEach(([x, y, col]) => D.balloon(c, x, y, 44, col));
   },
   fg: footer(1760, { color: '#BE185D', title: 'Yay, Pesta!' }) });
-add({ id: 'polaroid-miring', name: 'Polaroid Miring', category: 'Ulang Tahun', w: 1000, h: 1250,
+add({ id: 'polaroid-miring', name: 'Polaroid Miring', category: 'Ulang Tahun', w: 1000, h: 1250, fixedBackground: true,
   slots: [{ x: 150, y: 170, w: 700, h: 700, rot: -6, r: 2, card: card(40, 170, '#fff') }],
   bg: (c, W, H) => { D.fillBg(c, W, H, '#FDE68A'); D.dots(c, W, H, 70, 10, '#F59E0B'); },
   fg: (c, W) => {
@@ -262,7 +267,7 @@ add({ id: 'kolase-wisuda', name: 'Kolase Wisuda', category: 'Wisuda', w: 1200, h
 // Lubang di strip kiri miring 2°. Tepi slot sedikit masuk ke bawah PNG
 // agar tidak muncul garis putih saat kamera, pratinjau dan unduhan diskalakan.
 add({ id: 'spider-man-brand-new-day', name: 'Spider-Man Brand New Day', category: 'Lucu & Ceria',
-  w: 1350, h: 2400, artwork: 'icons/frame-spider-man-brand-new-day.png',
+  w: 1350, h: 2400, artwork: 'icons/frame-spider-man-brand-new-day.png', fixedBackground: true,
   slotFill: '#132849', numColor: '#d7e7ff',
   slots: [
     { x: 201, y: 305, w: 456, h: 383, rot: 2 },

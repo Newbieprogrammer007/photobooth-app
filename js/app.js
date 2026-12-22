@@ -1,5 +1,6 @@
 import { FRAMES, CATEGORIES, frameById } from './frames.js';
-import { renderFrame, renderToCanvas, hitSlot, frameTextFields } from './render.js';
+import { renderToCanvas, hitSlot, frameTextFields } from './render.js';
+import { drawResult, resultCanvas, editBackground, framePoint, placements, resultSize } from './background.js';
 import { FaceCounter, poseList, peopleSvg } from './poses.js';
 import { CUSTOM_CATEGORY, fileToWorkCanvas, loadImage, saveCustom, loadCustomFrames, dbDel } from './custom-frames.js';
 import { openEditor } from './editor.js';
@@ -25,6 +26,8 @@ let frame = initialFrame.artwork ? FRAMES[0] : initialFrame;
 let category = store.get('cat', initialFrame.category);
 let photos = [];            // indeks < jumlah slot = slot; sisanya = foto cadangan
 let mode = 'select';        // 'select' | 'result'
+let background = null;
+const activeBackground = () => mode === 'result' && !shooting && !frame.fixedBackground ? background : null;
 let selected = new Set();   // indeks foto (slot atau cadangan)
 let shooting = false, retakeTarget = -1;
 let stream = null, facing = 'user', cameraOn = false;
@@ -57,7 +60,8 @@ function layoutStage(force) {
   const wrapW = stageWrap.clientWidth;
   if (!force && Math.abs(wrapW - lastWrapW) < 2) return;
   lastWrapW = wrapW;
-  const tall = frame.h / frame.w > 1.55;
+  const size = resultSize(frame, activeBackground());
+  const tall = size.h / size.w > 1.55;
   stageWrap.classList.toggle('tall', tall);
   // tinggi maksimum memakai tinggi layar "kecil" yang stabil
   const vh = (window.visualViewport && Math.min(window.innerHeight, screen.height)) || window.innerHeight;
@@ -65,9 +69,9 @@ function layoutStage(force) {
   const maxH = landMq.matches ? Math.max(180, window.innerHeight - 20) : Math.max(320, Math.min(vh * 0.78, 1100));
   const cs = getComputedStyle(stageWrap);
   const availW = wrapW - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0); // saran gaya melayang di atas kamera
-  dispScale = Math.min(availW / frame.w, maxH / frame.h);
+  dispScale = Math.min(availW / size.w, maxH / size.h);
   dpr = Math.min(2, window.devicePixelRatio || 1);
-  const cssW = Math.round(frame.w * dispScale), cssH = Math.round(frame.h * dispScale);
+  const cssW = Math.round(size.w * dispScale), cssH = Math.round(size.h * dispScale);
   canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
   stageEl.style.width = cssW + 'px'; stageEl.style.height = cssH + 'px';
   const pw = Math.round(cssW * dpr), ph = Math.round(cssH * dpr);
@@ -117,6 +121,7 @@ const landTabBar = document.createElement('div'); landTabBar.className = 'land-t
   mark($('shootBtn'), 'bingkai'); mark($('shootHint'), 'bingkai'); mark($('resetBox'), 'bingkai unduh'); mark($('selectPanel'), 'bingkai');
   for (const el of $('resultPanel').children) {
     if (el.classList.contains('sticker-box')) mark(el, 'stiker');
+    else if (el.id === 'bgOpen') mark(el, 'foto unduh');
     else if (el.matches('.download-row, #gifBtn, #downloadMsg, #gifPreview, #changeFrameBtn')) mark(el, 'unduh');
     else mark(el, 'foto');
   }
@@ -156,7 +161,8 @@ function activeSlot() {
 }
 function draw() {
   const a = activeSlot(), previewOpen = $('fxDialog').open;
-  renderFrame(sctx, frame, dispScale * dpr, {
+  drawResult(sctx, frame, dispScale * dpr, {
+    background: activeBackground(),
     sources: photos.slice(0, n()).map((p, i) => (i === a ? null : p)),
     live: a >= 0 && video.readyState >= 2 ? { index: a, video: camSource(slotAspect(a)), mirror: facing === 'user' } : null,
     filter: comparing ? null : filter, stickers, texts: currentTexts(),
@@ -702,6 +708,16 @@ $('cancelFrameBtn').onclick = () => {
 };
 $('seeResultBtn').onclick = () => { if (allFilled()) { frameBackup = null; mode = 'result'; updateUi(); draw(); scheduleBlob(); } };
 
+// Latar hanya untuk sesi ini. Pilihan disembunyikan selama mengganti bingkai.
+$('bgOpen').onclick = () => {
+  if (mode !== 'result' || shooting || frame.fixedBackground) return;
+  editBackground(frame, { sources: photos.slice(0, n()), filter, stickers, texts: currentTexts(), background }, value => {
+    background = value;
+    $('downloadMsg').textContent = '';
+    gifReset(); updateUi(); scheduleBlob();
+  });
+};
+
 // reset
 $('resetBtn').onclick = () => { $('resetConfirm').hidden = false; $('resetNo').focus(); };
 $('resetNo').onclick = () => { $('resetConfirm').hidden = true; };
@@ -709,19 +725,20 @@ $('resetYes').onclick = () => {
   photos = new Array(n()).fill(null); selected.clear(); mode = 'select'; $('resetConfirm').hidden = true;
   frameEdits.clear(); renderFrameFields(); galleryMessage('');
   $('frameTextBox').open = false;
+  background = null;
   clearStickers(); gifReset(); frameBackup = null;
   updateUi(); refresh();
 };
 
 // ---------------- Pilih dan seret di bingkai ----------------
 let suppressClick = false;
-function stagePoint(e) {
+function stagePoint(e, copy) {
   const r = canvas.getBoundingClientRect();
-  return { x: ((e.clientX - r.left) / r.width) * frame.w, y: ((e.clientY - r.top) / r.height) * frame.h };
+  return framePoint(frame, activeBackground(), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, copy);
 }
 canvas.addEventListener('click', e => {
   if (suppressClick || shooting) return;
-  const i = hitSlot(frame, ...Object.values(stagePoint(e)));
+  const p = stagePoint(e), i = hitSlot(frame, p.x, p.y);
   if (mode === 'select') { openCrop(i); return; }
   if (i >= 0 && photos[i]) toggleSelect(i);
 });
@@ -761,9 +778,8 @@ function dropIndexAt(x, y) {
   const ti = el.closest && el.closest('.tray-item');
   if (ti) return +ti.dataset.index;
   if (el === canvas) {
-    const r = canvas.getBoundingClientRect();
-    const i = hitSlot(frame, ((x - r.left) / r.width) * frame.w, ((y - r.top) / r.height) * frame.h);
-    return i;
+    const p = stagePoint({ clientX: x, clientY: y });
+    return hitSlot(frame, p.x, p.y);
   }
   return -1;
 }
@@ -808,7 +824,7 @@ function scheduleBlob() {
   blobTimer = setTimeout(() => { blobPromise = makeBlob(); }, 300);
 }
 function makeBlob() {
-  const c = renderToCanvas(frame, 2400, { sources: photos.slice(0, n()), numbers: false, filter, stickers, texts: currentTexts() });
+  const c = resultCanvas(frame, 2400, { sources: photos.slice(0, n()), numbers: false, filter, stickers, texts: currentTexts(), background: activeBackground() });
   return new Promise(r => c.toBlob(r, 'image/png'));
 }
 function fileName(ext = 'png') {
@@ -862,7 +878,7 @@ async function ensureGif(btn) {
     $('gifBtn').disabled = $('gifDlBtn').disabled = true;
     msg.textContent = 'Membuat animasi… 0%';
     const revision = gifRevision;
-    gifJob = makeBoomerang(frame, list, { filter, stickers, texts: currentTexts() }, p => { const t = `Membuat animasi… ${Math.round(p * 100)}%`; msg.textContent = t; btn.textContent = `${Math.round(p * 100)}%`; })
+    gifJob = makeBoomerang(frame, list, { filter, stickers, texts: currentTexts(), background: activeBackground() }, p => { const t = `Membuat animasi… ${Math.round(p * 100)}%`; msg.textContent = t; btn.textContent = `${Math.round(p * 100)}%`; })
       .then(r => { msg.textContent = ''; if (revision !== gifRevision) return null; gifResult = r; return r; })
       .finally(() => { gifJob = null; gifBusy = false; btn.textContent = label; $('gifBtn').disabled = $('gifDlBtn').disabled = false; });
   }
@@ -910,7 +926,10 @@ $('fxDialog').onclose = () => {
 };
 
 // ---------------- Stiker & teks ----------------
-function handleRadius() { return 22 / Math.max(0.0001, dispScale); }   // 44px di layar
+function handleRadius() {
+  const bg = activeBackground();
+  return 22 / Math.max(.0001, dispScale * (bg ? placements(frame, bg)[0].scale : 1));
+}
 function stickersChanged() {
   gifReset(); scheduleBlob(); draw();
   $('clearStickersBtn').hidden = stickers.length === 0;
@@ -964,7 +983,7 @@ function selectSticker(i) {
   stickersChanged();
 }
 document.addEventListener('keydown', e => {
-  if (mode !== 'result' || selSticker < 0 || $('cropDialog').open || $('fxDialog').open) return;
+  if (mode !== 'result' || selSticker < 0 || $('cropDialog').open || $('fxDialog').open || $('bgDialog').open) return;
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); stickers.splice(selSticker, 1); selectSticker(-1); }
@@ -986,7 +1005,8 @@ function gestureFromPointers() {
 }
 canvas.addEventListener('pointerdown', e => {
   if (mode !== 'result' || shooting) return;
-  const p = stagePoint(e);
+  const p = stagePoint(e, stPointers.values().next().value?.copy);
+  if (!Number.isFinite(p.x)) { if (selSticker >= 0) selectSticker(-1); return; }
   if (stGesture && stPointers.size >= 1 && stickers[selSticker]) {
     // jari kedua: mulai cubit/putar
     stPointers.set(e.pointerId, p); try { canvas.setPointerCapture(e.pointerId); } catch { /* abaikan */ }
@@ -1013,7 +1033,7 @@ canvas.addEventListener('pointerdown', e => {
 }, { capture: true });
 canvas.addEventListener('pointermove', e => {
   if (!stGesture || !stPointers.has(e.pointerId)) return;
-  const p = stagePoint(e); stPointers.set(e.pointerId, p);
+  const p = stagePoint(e, stPointers.get(e.pointerId).copy); stPointers.set(e.pointerId, p);
   const g = stGesture, s = g.s, minSize = Math.min(frame.w, frame.h) * 0.03, maxSize = Math.max(frame.w, frame.h) * 0.8;
   if (g.kind === 'move') { s.x = p.x + g.dx; s.y = p.y + g.dy; }
   else if (g.kind === 'scale') {
@@ -1063,7 +1083,7 @@ async function handleUpload(file) {
   if (!result) return;
   const id = 'custom-' + Date.now().toString(36);
   try {
-    const f = await saveCustom({ id, name: result.name, work, slots: result.slots });
+    const f = await saveCustom({ id, work, ...result });
     customFrames.push(f); category = CUSTOM_CATEGORY; store.set('cat', category);
     setFrame(f.id);
   } catch (e) { console.error(e); alertInline('Bingkai gagal disimpan di perangkat ini.'); }
@@ -1112,8 +1132,15 @@ $('poseNextBtn').onclick = nextPose;
 poseCount.onchange = () => { manualCount = poseCount.value === 'auto' ? null : +poseCount.value; poseIdx = 0; updatePoseText(true); $('poseHint').hidden = true; };
 
 // ---------------- UI umum ----------------
+let stageBackground = null;
 function updateUi() {
   const result = mode === 'result';
+  $('bgOpen').hidden = !result || frame.fixedBackground === true;
+  $('bgLabel').textContent = background ? 'Ganti latar belakang' : 'Tambah latar belakang';
+  if (stageBackground !== activeBackground()) {
+    stageBackground = activeBackground();
+    layoutStage(true);
+  }
   if (fieldsFrame !== frame) renderFrameFields();
   $('photoTools').hidden = shooting;
   $('fxOpen').disabled = shooting;
