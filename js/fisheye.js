@@ -1,15 +1,27 @@
-// Petakan titik di layar ke sumber foto. Radius dihitung dalam piksel agar
-// pembesaran di pusat tetap sama pada sumbu X dan Y, termasuk di slot potret.
-const BEND = .56;
-function scaleAt(r2, amount) {
-  return 1 - BEND * amount * (1 - r2) ** 2;
+// Pakai sebagian area yang biasanya terpotong oleh mode cover. Hanya tepi
+// yang dipadatkan, sehingga proporsi di tengah tetap sama pada kedua sumbu.
+export function fishEyeExtent(filter, sourceAspect, slotAspect) {
+  if (filter?.id !== 'fisheye' || filter.intensity === 0) return null;
+  const amount = (filter.intensity ?? 100) / 100;
+  const ratio = sourceAspect / slotAspect;
+  const extra = r => amount * Math.min(.24, Math.max(0, r - 1));
+  return { x: extra(ratio), y: extra(1 / ratio) };
 }
 
-export function fishEyePoint(point, w, h, amount) {
-  const x = point.x - .5, y = point.y - .5;
-  const r2 = Math.min(1, 4 * ((x * w) ** 2 + (y * h) ** 2) / (w * w + h * h));
-  const k = scaleAt(r2, amount);
-  return { x: .5 + x * k, y: .5 + y * k };
+// Sedikit lebih besar di bagian atas untuk kesan kamera dari atas.
+const BEND = .13, TILT = .09, FLASH = .23, SHADE = .28;
+function scaleAt(r2, y, amount) {
+  return 1 - amount * (BEND - TILT * y) * (1 - r2);
+}
+function axis(q, k, extra) {
+  return q * (k + extra * q * q) / (1 + extra);
+}
+
+export function fishEyePoint(point, w, h, amount, extent) {
+  const x = 2 * point.x - 1, y = 2 * point.y - 1;
+  const r2 = Math.min(1, ((x * w) ** 2 + (y * h) ** 2) / (w * w + h * h));
+  const k = scaleAt(r2, y, amount);
+  return { x: .5 + .5 * axis(x, k, extent?.x ?? 0), y: .5 + .5 * axis(y, k, extent?.y ?? 0) };
 }
 
 // Satu tekstur untuk seluruh slot. Jangan buat konteks GPU untuk thumbnail menu.
@@ -34,14 +46,17 @@ function createLens() {
     precision highp float;
     uniform sampler2D photo;
     uniform vec2 size;
+    uniform vec2 extra;
     uniform float amount;
     void main() {
-      vec2 p = gl_FragCoord.xy - .5 * size;
-      float r2 = 4. * dot(p, p) / dot(size, size);
-      float k = 1. - ${BEND} * amount * (1. - r2) * (1. - r2);
-      vec2 uv = .5 + p * k / size;
-      vec4 color = texture2D(photo, vec2(uv.x, 1. - uv.y));
-      color.rgb *= 1. - .65 * amount * smoothstep(.52, 1., r2);
+      vec2 q = (2. * gl_FragCoord.xy / size - 1.) * vec2(1., -1.);
+      float r2 = dot(q * size, q * size) / dot(size, size);
+      float k = 1. - amount * (${BEND} - ${TILT} * q.y) * (1. - r2);
+      vec2 uv = .5 + .5 * q * (k + extra * q * q) / (1. + extra);
+      vec4 color = texture2D(photo, uv);
+      float edge = smoothstep(.22, 1., r2);
+      color.rgb += ${FLASH} * amount * (1. - edge) * color.rgb * (1. - color.rgb);
+      color.rgb *= 1. - ${SHADE} * amount * edge;
       gl_FragColor = color;
     }
   `);
@@ -59,8 +74,9 @@ function createLens() {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   const size = gl.getUniformLocation(program, 'size');
   const strength = gl.getUniformLocation(program, 'amount');
+  const extra = gl.getUniformLocation(program, 'extra');
   const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  return (ctx, w, h, amount) => {
+  return (ctx, w, h, amount, ex, ey) => {
     if (gl.isContextLost() || w > limit || h > limit) return false;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w; canvas.height = h;
@@ -69,6 +85,7 @@ function createLens() {
     if (gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h) return false;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ctx.canvas);
     gl.uniform2f(size, w, h);
+    gl.uniform2f(extra, ex, ey);
     gl.uniform1f(strength, amount);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     ctx.clearRect(0, 0, w, h);
@@ -79,39 +96,44 @@ function createLens() {
 
 // Cadangan untuk perangkat tanpa WebGL. Interpolasi bilinear menghaluskan
 // pembesaran di pusat lensa tanpa menurunkan resolusi foto yang diunduh.
-function warpPixels(ctx, w, h, amount) {
+function warpPixels(ctx, w, h, amount, ex, ey) {
   const src = ctx.getImageData(0, 0, w, h).data;
   const result = ctx.createImageData(w, h), dst = result.data;
   const cx = (w - 1) / 2, cy = (h - 1) / 2, norm = 4 / (w * w + h * h);
   for (let y = 0, i = 0; y < h; y++) {
-    const dy = y - cy;
+    const dy = y - cy, qy = 2 * dy / h;
     for (let x = 0; x < w; x++, i += 4) {
       const dx = x - cx, r2 = (dx * dx + dy * dy) * norm;
-      const k = scaleAt(r2, amount);
-      const u = cx + dx * k, v = cy + dy * k;
+      const k = scaleAt(r2, qy, amount);
+      const u = cx + w * .5 * axis(2 * dx / w, k, ex);
+      const v = cy + h * .5 * axis(qy, k, ey);
       const left = Math.floor(u), top = Math.floor(v);
       const a = u - left, b = v - top;
       const tl = 4 * (top * w + left), tr = tl + (left + 1 < w ? 4 : 0);
       const row = top + 1 < h ? w * 4 : 0;
-      const t = Math.max(0, (r2 - .52) / .48);
-      const light = 1 - .65 * amount * t * t * (3 - 2 * t);
+      const t = Math.max(0, (r2 - .22) / .78);
+      const edge = t * t * (3 - 2 * t);
+      const light = 1 - SHADE * amount * edge;
+      const flash = FLASH * amount * (1 - edge);
       for (let c = 0; c < 4; c++) {
         const upper = src[tl + c] * (1 - a) + src[tr + c] * a;
         const lower = src[tl + row + c] * (1 - a) + src[tr + row + c] * a;
-        dst[i + c] = (upper * (1 - b) + lower * b) * (c === 3 ? 1 : light);
+        const value = upper * (1 - b) + lower * b;
+        dst[i + c] = c === 3 ? value : value * (1 + flash * (1 - value / 255)) * light;
       }
     }
   }
   ctx.putImageData(result, 0, 0);
 }
 
-export function fishEye(ctx, amount) {
+export function fishEye(ctx, amount, extent) {
   const { width: w, height: h } = ctx.canvas;
+  const ex = extent?.x ?? 0, ey = extent?.y ?? 0;
   if (Math.max(w, h) > 200) {
     try {
       if (gpu === undefined) gpu = createLens();
-      if (gpu && gpu(ctx, w, h, amount)) return;
+      if (gpu && gpu(ctx, w, h, amount, ex, ey)) return;
     } catch { gpu = null; }
   }
-  warpPixels(ctx, w, h, amount);
+  warpPixels(ctx, w, h, amount, ex, ey);
 }

@@ -3,6 +3,7 @@ import { roundRect, tornRect, heart, drawTextLayer } from './draw.js';
 import { filterOps, cssFilter, applyMatrix, canvasFilterSupported } from './filters.js';
 import { drawStickers, drawStickerUi } from './stickers.js';
 import { paintEffects } from './effects.js';
+import { fishEyeExtent } from './fisheye.js';
 
 const DEG = Math.PI / 180;
 
@@ -15,10 +16,11 @@ export function srcSize(src) {
 
 // Titik fokus dan area potong adalah pecahan ukuran foto asli. Batasnya dihitung
 // ulang untuk tiap slot, termasuk saat foto ditukar atau berganti bingkai.
-export function cropArea(src, w, h, crop) {
-  const ratio = (w / h) / (src.width / src.height);
-  const width = Math.min(1, ratio) / crop.zoom;
-  const height = Math.min(1, 1 / ratio) / crop.zoom;
+export function cropArea(src, w, h, crop, extent) {
+  const { w: sw, h: sh } = srcSize(src);
+  const ratio = (w / h) / (sw / sh);
+  const width = Math.min(1, Math.min(1, ratio) * (1 + (extent?.x ?? 0))) / crop.zoom;
+  const height = Math.min(1, Math.min(1, 1 / ratio) * (1 + (extent?.y ?? 0))) / crop.zoom;
   return {
     x: Math.max(0, Math.min(1 - width, crop.x - width / 2)),
     y: Math.max(0, Math.min(1 - height, crop.y - height / 2)),
@@ -26,21 +28,18 @@ export function cropArea(src, w, h, crop) {
   };
 }
 
-function drawCover(ctx, src, x, y, w, h, mirror, crop) {
+const centered = { x: .5, y: .5, zoom: 1 };
+function drawCover(ctx, src, w, h, mirror, crop, filter) {
   const { w: sw, h: sh } = srcSize(src);
   if (!sw || !sh) return;
-  if (crop) {
-    const rect = cropArea(src, w, h, crop);
-    ctx.drawImage(src, rect.x * sw, rect.y * sh, rect.width * sw, rect.height * sh, x, y, w, h);
-    return;
-  }
-  const k = Math.max(w / sw, h / sh);
-  const dw = sw * k, dh = sh * k;
+  const extent = fishEyeExtent(filter, sw / sh, w / h);
+  const rect = cropArea(src, w, h, crop ?? centered, extent);
   if (mirror) {
-    ctx.save(); ctx.translate(x + w / 2, 0); ctx.scale(-1, 1); ctx.translate(-(x + w / 2), 0);
-    ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
-    ctx.restore();
-  } else ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.save(); ctx.translate(w, 0); ctx.scale(-1, 1);
+  }
+  ctx.drawImage(src, rect.x * sw, rect.y * sh, rect.width * sw, rect.height * sh, 0, 0, w, h);
+  if (mirror) ctx.restore();
+  return extent;
 }
 
 function withSlotTransform(ctx, s, fn) {
@@ -81,10 +80,10 @@ function filteredCover(src, tw, th, mirror, crop, opts, frame, index) {
   t.setTransform(1, 0, 0, 1, 0, 0); t.clearRect(0, 0, tw, th);
   const native = ops.length && canvasFilterSupported();
   if (native) t.filter = cssFilter(ops);
-  drawCover(t, src, 0, 0, tw, th, mirror, crop);
+  const extent = drawCover(t, src, tw, th, mirror, crop, filter);
   if (native) t.filter = 'none';
   else if (ops.length) t.putImageData(applyMatrix(t.getImageData(0, 0, tw, th), ops), 0, 0);
-  paintEffects(t, filter, index, frame.grayscale, src._capturedAt);
+  paintEffects(t, filter, index, frame.grayscale, src._capturedAt, extent);
   if (cacheable) {
     const canvas = document.createElement('canvas');
     canvas.width = tw; canvas.height = th;

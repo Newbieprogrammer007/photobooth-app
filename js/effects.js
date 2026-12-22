@@ -130,11 +130,11 @@ function surveillance(ctx, w, h, amount, index, capturedAt) {
   ctx.restore();
 }
 
-export function paintEffects(ctx, f, index, gray, capturedAt) {
+export function paintEffects(ctx, f, index, gray, capturedAt, extent) {
   if (!f) return;
   const { width: w, height: h } = ctx.canvas;
   const strength = (f.intensity ?? 100) / 100;
-  if (f.id === 'fisheye' && strength) fishEye(ctx, strength);
+  if (f.id === 'fisheye' && strength) fishEye(ctx, strength, extent);
   const digicam = f.id === 'digicam' ? strength : 0;
   const japanese = f.id === 'japanese' ? strength : 0;
   const korean = f.id === 'korean' ? strength : 0;
