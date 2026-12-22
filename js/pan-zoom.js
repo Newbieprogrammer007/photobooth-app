@@ -1,5 +1,5 @@
 // Pecahan ukuran kanvas menjaga kecepatan seret sama pada semua resolusi.
-export function bindPanZoom(canvas, listen, getZoom, move) {
+export function bindPanZoom(canvas, listen, getZoom, move, onStart) {
   const pointers = new Map(), center = { x: .5, y: .5 };
   function gesture() {
     const [a, b = a] = pointers.values();
@@ -8,10 +8,12 @@ export function bindPanZoom(canvas, listen, getZoom, move) {
       x: ((a.clientX + b.clientX) / 2 - rect.left) / rect.width,
       y: ((a.clientY + b.clientY) / 2 - rect.top) / rect.height,
       distance: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+      angle: Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX),
     };
   }
   listen(canvas, 'pointerdown', e => {
     if (canvas.getAttribute('aria-disabled') === 'true' || e.button !== 0 || pointers.size >= 2) return;
+    if (!pointers.size) onStart?.(e);
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, e);
   });
@@ -20,7 +22,7 @@ export function bindPanZoom(canvas, listen, getZoom, move) {
     const from = gesture();
     pointers.set(e.pointerId, e);
     const to = gesture();
-    move(getZoom() * to.distance / from.distance, from, to);
+    move(getZoom() * to.distance / from.distance, from, to, to.angle - from.angle);
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     listen(canvas, type, e => pointers.delete(e.pointerId));

@@ -27,7 +27,8 @@ let category = store.get('cat', initialFrame.category);
 let photos = [];            // indeks < jumlah slot = slot; sisanya = foto cadangan
 let mode = 'select';        // 'select' | 'result'
 let background = null;
-const activeBackground = () => mode === 'result' && !shooting && !frame.fixedBackground ? background : null;
+let parked = null, activeStrip = 0, addingStrip = false;
+const activeBackground = () => mode === 'result' && !shooting && !addingStrip && !frame.fixedBackground ? background : null;
 let selected = new Set();   // indeks foto (slot atau cadangan)
 let shooting = false, retakeTarget = -1;
 let stream = null, facing = 'user', cameraOn = false;
@@ -35,7 +36,7 @@ let dropTarget = -1;
 let filter = photoSettings(store.get('filter', null));
 let comparing = false;
 let stickers = [], selSticker = -1, textColor = '#FFFFFF';
-const frameEdits = new Map();
+let frameEdits = new Map();
 const currentTexts = () => frameEdits.get(frame.id);
 const savedDelay = store.get('delay', 3);
 let delay = [3, 5, 10].includes(savedDelay) ? savedDelay : 3;
@@ -44,6 +45,20 @@ const n = () => frame.slots.length;
 const filledSlots = () => photos.slice(0, n()).filter(Boolean).length;
 const allFilled = () => filledSlots() === n();
 const firstEmpty = () => { for (let i = 0; i < n(); i++) if (!photos[i]) return i; return -1; };
+
+// Kamera, galeri, dan alat edit bekerja pada satu strip aktif. Strip lainnya
+// menyimpan referensi foto asli agar pindah strip tidak menggandakan memori.
+function currentStrip() {
+  return { frame, photos, category, filter, stickers, frameEdits, textColor };
+}
+function composition() {
+  const bg = activeBackground();
+  if (!parked || !bg) return { background: bg };
+  const other = { frame: parked.frame, sources: parked.photos.slice(0, parked.frame.slots.length),
+    filter: parked.filter, stickers: parked.stickers, texts: parked.frameEdits.get(parked.frame.id) };
+  return { background: bg, active: activeStrip, other };
+}
+const canAnimate = list => hasBursts(list) || hasBursts(composition().other?.sources ?? []);
 
 // ---------------- Elemen ----------------
 const stageWrap = $('stageWrap'), stageEl = $('stage'), canvas = $('stageCanvas'), sctx = canvas.getContext('2d');
@@ -106,6 +121,16 @@ function applyLand() {
 }
 landMq.addEventListener?.('change', () => { applyLand(); renderLandTabs(); });
 
+// Di layar satu kolom, letakkan tindakan strip tepat di bawah pratinjau.
+const stacked = matchMedia('(max-width: 899px) and (orientation: portrait)');
+function placeStripTools() {
+  const tools = [$('stripDraft'), $('stripPicker')];
+  if (stacked.matches) stageWrap.after(...tools);
+  else $('frameTextBox').before(...tools);
+}
+stacked.addEventListener('change', placeStripTools);
+placeStripTools();
+
 // Menu per kategori di panel kanan (landscape). Elemen yang ada hanya ditandai data-lt, tidak digandakan.
 const LAND_TABS = {
   select: [['bingkai', 'Bingkai', 'M4 3h16v18H4zM7.5 6.5h9v5h-9zM7.5 13.5h9v4h-9z'], ['efek', 'Efek', 'M12 3l2.2 5.6L20 9l-4.5 3.8L17 19l-5-3.2L7 19l1.5-6.2L4 9l5.8-.4z']],
@@ -121,7 +146,7 @@ const landTabBar = document.createElement('div'); landTabBar.className = 'land-t
   mark($('shootBtn'), 'bingkai'); mark($('shootHint'), 'bingkai'); mark($('resetBox'), 'bingkai unduh'); mark($('selectPanel'), 'bingkai');
   for (const el of $('resultPanel').children) {
     if (el.classList.contains('sticker-box')) mark(el, 'stiker');
-    else if (el.id === 'bgOpen') mark(el, 'foto unduh');
+    else if (el.matches('#bgOpen, #stripAdd')) mark(el, 'foto unduh');
     else if (el.matches('.download-row, #videoBtn, #downloadMsg, #videoPreview, #changeFrameBtn')) mark(el, 'unduh');
     else mark(el, 'foto');
   }
@@ -162,7 +187,7 @@ function activeSlot() {
 function draw() {
   const a = activeSlot(), previewOpen = $('fxDialog').open;
   drawResult(sctx, frame, dispScale * dpr, {
-    background: activeBackground(),
+    ...composition(),
     sources: photos.slice(0, n()).map((p, i) => (i === a ? null : p)),
     live: a >= 0 && video.readyState >= 2 ? { index: a, video: camSource(slotAspect(a)), mirror: facing === 'user' } : null,
     filter: comparing ? null : filter, stickers, texts: currentTexts(),
@@ -390,6 +415,7 @@ async function shootInto(targets) {
   selected.clear();
   if (allFilled()) { mode = 'result'; frameBackup = null; }
   updateUi(); refresh(); scheduleBlob();
+  if (addingStrip && allFilled()) focusPanel($('stripDraft'));
 }
 // HP/tablet: tombol shutter di dalam layar kamera menggantikan Aktifkan kamera + Mulai foto
 // shutter: layar sempit (potret HP/tablet), perangkat sentuh, atau tata letak landscape
@@ -422,7 +448,8 @@ galleryInput.onchange = async () => {
   const targets = mode === 'result' ? [...selected] : [];
   for (let i = 0; i < n(); i++) if (!photos[i]) targets.push(i);
   // Batasi jumlah kanvas besar yang ditahan di memori ponsel.
-  const extraLimit = Math.max(0, 6 - Math.max(0, photos.length - n()));
+  const parkedExtras = parked ? Math.max(0, parked.photos.length - parked.frame.slots.length) : 0;
+  const extraLimit = Math.max(0, 6 - parkedExtras - Math.max(0, photos.length - n()));
   const capacity = targets.length + extraLimit;
   const main = document.querySelector('main');
   main.inert = true;
@@ -454,8 +481,7 @@ galleryInput.onchange = async () => {
       landTab.result = messages.length || added > targets.length ? 'foto' : 'unduh';
     } else messages.unshift(`${filledSlots()} dari ${n()} slot terisi. Tambah dari galeri atau lanjut dengan kamera.`);
     updateUi(); refresh(); scheduleBlob();
-    if (landMq.matches) document.querySelector('.side-card').scrollTop = 0;
-    else $('stage').scrollIntoView({ block: 'nearest' });
+    focusPanel(addingStrip && allFilled() ? $('stripDraft') : stageEl);
   }
   galleryMessage(messages.join(' '));
 };
@@ -519,6 +545,7 @@ function frameThumb(f) {
 function renderTabs() {
   const tabs = $('catTabs'); tabs.innerHTML = '';
   CATEGORIES.concat(CUSTOM_CATEGORY).forEach(cat => {
+    if (parked && cat !== CUSTOM_CATEGORY && !FRAMES.some(f => f.category === cat && !f.fixedBackground)) return;
     const b = document.createElement('button');
     b.className = 'cat-tab'; b.type = 'button'; b.role = 'tab'; b.textContent = cat;
     b.setAttribute('aria-selected', String(cat === category)); b.tabIndex = cat === category ? 0 : -1;
@@ -536,7 +563,7 @@ function renderTabs() {
 }
 function renderFrameList() {
   const list = $('frameList'); list.innerHTML = '';
-  const items = allFrames().filter(f => f.category === category);
+  const items = allFrames().filter(f => f.category === category && !(parked && f.fixedBackground));
   if (category === CUSTOM_CATEGORY) {
     const up = document.createElement('button');
     up.type = 'button'; up.className = 'frame-item upload-item';
@@ -566,7 +593,7 @@ function renderFrameList() {
     }
     // dari 'Ganti bingkai', mengetuk bingkai yang sedang dipakai = batal (stiker dsb. tetap)
     b.onclick = () => { if (frameBackup && f.id === frame.id && f.id === frameBackup.frameId) $('cancelFrameBtn').click(); else setFrame(f.id); };
-    if (f.custom) {
+    if (f.custom && parked?.frame.id !== f.id) {
       const del = document.createElement('span');
       del.className = 'fdel'; del.textContent = '×'; del.role = 'button'; del.tabIndex = 0; del.setAttribute('aria-label', `Hapus ${f.name}`);
       const ask = ev => { ev.stopPropagation(); askDelete(f, list); };
@@ -601,7 +628,7 @@ function askDelete(f, list) {
 const escapeHtml = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function setFrame(id, keepCategory) {
-  const f = findFrame(id); if (!f || shooting || (f.artwork && !f.fg)) return;
+  const f = findFrame(id); if (!f || shooting || (f.artwork && !f.fg) || (parked && f.fixedBackground)) return;
   frame = f; store.set('frame', f.id); galleryMessage('');
   if (!keepCategory) { category = f.category; }
   // pindahkan foto ke bingkai baru sesuai urutan; yang tidak muat jadi foto cadangan
@@ -689,10 +716,68 @@ $('cancelFrameBtn').onclick = () => {
 };
 $('seeResultBtn').onclick = () => { if (allFilled()) { frameBackup = null; mode = 'result'; updateUi(); draw(); scheduleBlob(); } };
 
+// ---------------- Dua strip berbeda ----------------
+function useStrip(state, index, nextMode) {
+  ({ frame, photos, category, filter, stickers, frameEdits, textColor } = state);
+  activeStrip = index; mode = nextMode; frameBackup = null;
+  selSticker = -1; selected.clear(); dropTarget = -1;
+  $('stripConfirm').hidden = $('resetConfirm').hidden = true;
+  $('stickerText').value = $('downloadMsg').textContent = '';
+  galleryMessage(''); fieldsFrame = null;
+  store.set('frame', frame.id); store.set('cat', category); store.set('filter', filter);
+  syncEffects(filter); renderStickerTools(); updatePoseText();
+  renderTabs(); renderFrameList(); layoutStage(true); updateUi(); stickersChanged(); refresh();
+}
+function switchStrip(index) {
+  if (!parked || addingStrip || shooting || mode !== 'result' || index === activeStrip) return;
+  const next = parked;
+  parked = currentStrip();
+  useStrip(next, index, 'result');
+}
+function focusPanel(el) {
+  if (landMq.matches) document.querySelector('.side-card').scrollTop = 0;
+  else if (stacked.matches && el === $('stripDraft') && allFilled()) el.scrollIntoView({ block: 'end' });
+  else el.scrollIntoView({ block: 'nearest' });
+}
+$('stripA').onclick = () => switchStrip(0);
+$('stripB').onclick = () => switchStrip(1);
+$('stripAdd').onclick = () => {
+  if (parked || shooting || mode !== 'result' || frame.fixedBackground) return;
+  parked = currentStrip(); addingStrip = true;
+  landTab.select = 'bingkai';
+  useStrip({ frame, category: frame.category, photos: Array(n()).fill(null), filter: { ...filter },
+    stickers: [], frameEdits: new Map(), textColor }, 1, 'select');
+  focusPanel($('stripDraft'));
+};
+$('stripCancel').onclick = () => {
+  if (!addingStrip || shooting) return;
+  const original = parked;
+  parked = null; addingStrip = false; landTab.result = 'unduh';
+  useStrip(original, 0, 'result');
+  focusPanel($('stripAdd'));
+};
+$('stripApply').onclick = () => {
+  if (!addingStrip || shooting || !allFilled()) return;
+  addingStrip = false; landTab.result = 'unduh';
+  background = { kind: 'mono', color: '#b3c9ab', ...background, layout: 'pair', source: 'first' };
+  useStrip(currentStrip(), 1, 'result');
+  focusPanel(landMq.matches ? $('stripPicker') : stageEl);
+};
+$('stripRemove').onclick = () => { $('stripConfirm').hidden = false; $('stripKeep').focus(); };
+$('stripKeep').onclick = () => { $('stripConfirm').hidden = true; };
+$('stripDelete').onclick = () => {
+  if (!parked || shooting || addingStrip) return;
+  const first = activeStrip === 0 ? currentStrip() : parked;
+  parked = null;
+  background = { ...background, layout: 'straight', source: 'first' };
+  delete background.second; delete background.first;
+  useStrip(first, 0, 'result');
+};
+
 // Latar hanya untuk sesi ini. Pilihan disembunyikan selama mengganti bingkai.
 $('bgOpen').onclick = () => {
-  if (mode !== 'result' || shooting || frame.fixedBackground) return;
-  editBackground(frame, { sources: photos.slice(0, n()), filter, stickers, texts: currentTexts(), background }, value => {
+  if (mode !== 'result' || shooting || addingStrip || frame.fixedBackground) return;
+  editBackground(frame, { sources: photos.slice(0, n()), filter, stickers, texts: currentTexts(), ...composition() }, value => {
     background = value;
     $('downloadMsg').textContent = '';
     resetVideo(); updateUi(); scheduleBlob();
@@ -706,7 +791,8 @@ $('resetYes').onclick = () => {
   photos = new Array(n()).fill(null); selected.clear(); mode = 'select'; $('resetConfirm').hidden = true;
   frameEdits.clear(); renderFrameFields(); galleryMessage('');
   $('frameTextBox').open = false;
-  background = null;
+  background = null; parked = null; activeStrip = 0; addingStrip = false;
+  renderTabs(); renderFrameList();
   clearStickers(); resetVideo(); frameBackup = null;
   updateUi(); refresh();
 };
@@ -715,7 +801,7 @@ $('resetYes').onclick = () => {
 let suppressClick = false;
 function stagePoint(e, copy) {
   const r = canvas.getBoundingClientRect();
-  return framePoint(frame, activeBackground(), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, copy);
+  return framePoint(frame, activeBackground(), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, copy, composition());
 }
 canvas.addEventListener('click', e => {
   if (suppressClick || shooting) return;
@@ -760,6 +846,7 @@ function dropIndexAt(x, y) {
   if (ti) return +ti.dataset.index;
   if (el === canvas) {
     const p = stagePoint({ clientX: x, clientY: y });
+    if (p.copy != null && parked && p.copy !== activeStrip) return -1;
     return hitSlot(frame, p.x, p.y);
   }
   return -1;
@@ -801,11 +888,11 @@ document.addEventListener('pointercancel', e => endDrag(e, true));
 let blobPromise = null, blobTimer = 0;
 function scheduleBlob() {
   blobPromise = null; clearTimeout(blobTimer);
-  if (mode !== 'result' || !allFilled()) return;
+  if (mode !== 'result' || addingStrip || shooting || !allFilled()) return;
   blobTimer = setTimeout(() => { blobPromise = makeBlob(); }, 300);
 }
 function makeBlob() {
-  const c = resultCanvas(frame, 2400, { sources: photos.slice(0, n()), numbers: false, filter, stickers, texts: currentTexts(), background: activeBackground() });
+  const c = resultCanvas(frame, 2400, { sources: photos.slice(0, n()), numbers: false, filter, stickers, texts: currentTexts(), ...composition() });
   return new Promise(r => c.toBlob(r, 'image/png'));
 }
 function fileName(ext = 'png') {
@@ -861,7 +948,7 @@ function resetVideo() {
 }
 async function prepareVideo(download) {
   const msg = $('downloadMsg'), list = photos.slice(0, n());
-  if (!hasBursts(list) || videoJob) return;
+  if (!canAnimate(list) || videoJob || addingStrip) return;
   const job = new AbortController();
   videoJob = job;
   previewBtn.disabled = videoDl.disabled = true;
@@ -869,7 +956,7 @@ async function prepareVideo(download) {
     if (!videoResult) {
       msg.textContent = 'Menyiapkan video HD…';
       const result = await makeBoomerang(frame, list, {
-        filter, stickers, texts: currentTexts(), background: activeBackground(),
+        filter, stickers, texts: currentTexts(), ...composition(),
       }, p => {
         if (!job.signal.aborted) msg.textContent = `Membuat video HD… ${Math.round(p * 100)}%`;
       }, job.signal);
@@ -917,7 +1004,7 @@ $('fxDialog').onclose = () => {
 // ---------------- Stiker & teks ----------------
 function handleRadius() {
   const bg = activeBackground();
-  return 22 / Math.max(.0001, dispScale * (bg ? placements(frame, bg)[0].scale : 1));
+  return 22 / Math.max(.0001, dispScale * (bg ? placements(frame, bg, composition())[activeStrip].scale : 1));
 }
 function stickersChanged() {
   resetVideo(); scheduleBlob(); draw();
@@ -996,6 +1083,7 @@ canvas.addEventListener('pointerdown', e => {
   if (mode !== 'result' || shooting) return;
   const p = stagePoint(e, stPointers.values().next().value?.copy);
   if (!Number.isFinite(p.x)) { if (selSticker >= 0) selectSticker(-1); return; }
+  if (p.copy != null && parked && !addingStrip) switchStrip(p.copy);
   if (stGesture && stPointers.size >= 1 && stickers[selSticker]) {
     // jari kedua: mulai cubit/putar
     stPointers.set(e.pointerId, p); try { canvas.setPointerCapture(e.pointerId); } catch { /* abaikan */ }
@@ -1074,6 +1162,10 @@ async function handleUpload(file) {
   try {
     const f = await saveCustom({ id, work, ...result });
     customFrames.push(f); category = CUSTOM_CATEGORY; store.set('cat', category);
+    if (parked && f.fixedBackground) {
+      alertInline('Bingkai tersimpan. Gunakan secara terpisah karena sudah memiliki latar.');
+      return;
+    }
     setFrame(f.id);
   } catch (e) { console.error(e); alertInline('Bingkai gagal disimpan di perangkat ini.'); }
 }
@@ -1124,8 +1216,20 @@ poseCount.onchange = () => { manualCount = poseCount.value === 'auto' ? null : +
 let stageBackground = null;
 function updateUi() {
   const result = mode === 'result';
-  $('bgOpen').hidden = !result || frame.fixedBackground === true;
-  $('bgLabel').textContent = background ? 'Ganti latar belakang' : 'Tambah latar belakang';
+  $('stripDraft').hidden = !addingStrip;
+  $('stripDraft').inert = shooting;
+  $('stripCount').textContent = `${filledSlots()} / ${n()} foto`;
+  $('stripApply').disabled = !allFilled() || shooting;
+  $('stripHelp').textContent = allFilled() ? 'Strip 2 siap digabungkan dengan strip 1.'
+    : 'Pilih bingkai, lalu ambil foto atau isi dari galeri. Strip 1 tetap tersimpan.';
+  $('stripPicker').hidden = !parked || addingStrip || !result || shooting;
+  $('stripName').textContent = frame.name;
+  $('stripA').setAttribute('aria-pressed', String(activeStrip === 0));
+  $('stripB').setAttribute('aria-pressed', String(activeStrip === 1));
+  $('stripAdd').hidden = !result || !!parked || !!frame.fixedBackground;
+  $('bgOpen').hidden = !result || addingStrip || !!frame.fixedBackground;
+  $('bgLabel').textContent = parked || background?.layout === 'pair' ? 'Atur strip & latar' : background ? 'Ganti latar belakang' : 'Tambah latar belakang';
+  $('downloadBtn').parentElement.hidden = addingStrip;
   if (stageBackground !== activeBackground()) {
     stageBackground = activeBackground();
     layoutStage(true);
@@ -1141,7 +1245,7 @@ function updateUi() {
   $('frameTextBox').inert = shooting;
   $('resultPanel').inert = shooting;
   $('galleryLabel').textContent = !result ? 'Dari galeri' : selected.size ? 'Ganti dari galeri' : 'Tambah cadangan';
-  const animated = hasBursts(photos.slice(0, n()));
+  const animated = !addingStrip && canAnimate(photos.slice(0, n()));
   $('videoBtn').hidden = $('videoDlBtn').hidden = !animated;
   switchBtn.disabled = !cameraOn || shooting;
   $('selectPanel').hidden = result; $('resultPanel').hidden = !result;
@@ -1155,7 +1259,7 @@ function updateUi() {
   $('progressText').textContent = shooting ? `Foto ${Math.min(n(), filledSlots() + 1)} dari ${n()}` : (any ? `${filledSlots()} dari ${n()} slot terisi.` : `${frame.name} · ${n()} foto.`);
   $('seeResultBtn').hidden = !(allFilled() && !result);
   $('cancelFrameBtn').hidden = !(frameBackup && !result && !shooting);
-  $('resetBox').hidden = !any || shooting;
+  $('resetBox').hidden = !any || shooting || addingStrip;
   const sel = [...selected];
   const slotSel = sel.filter(i => i < n());
   $('retakeBtn').disabled = shooting || slotSel.length === 0;

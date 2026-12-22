@@ -61,18 +61,23 @@ export async function makeBoomerang(frame, photos, opts, progress, signal) {
   layer.width = Math.round(w * scale); layer.height = Math.round(h * scale);
   const t = layer.getContext('2d');
   const printCanvas = document.createElement('canvas');
+  const other = opts.other && { ...opts.other, printCanvas: document.createElement('canvas'),
+    backgroundSources: opts.other.sources };
   const draw = async index => {
     const step = index <= FPS ? index : 2 * FPS - index;
-    const sources = await Promise.all(photos.map(p => decodePhoto(p, step)));
+    const originals = other ? photos.concat(other.backgroundSources) : photos;
+    const decoded = await Promise.all(originals.map(p => decodePhoto(p, step)));
     try {
       if (signal.aborted) throw signal.reason;
+      const sources = decoded.slice(0, photos.length);
+      if (other) other.sources = decoded.slice(photos.length);
       t.clearRect(0, 0, layer.width, layer.height);
-      drawResult(t, frame, scale, { ...opts, sources, backgroundSources: photos, printCanvas, numbers: false });
+      drawResult(t, frame, scale, { ...opts, other, sources, backgroundSources: photos, printCanvas, numbers: false });
       ctx.fillStyle = '#fff7ed';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(layer, Math.floor((canvas.width - layer.width) / 2), Math.floor((canvas.height - layer.height) / 2));
     } finally {
-      sources.forEach((src, i) => { if (src !== photos[i]) src.close?.(); });
+      decoded.forEach((src, i) => { if (src !== originals[i]) src.close?.(); });
     }
   };
   return encodeVideo(canvas, FPS * 2, 3, draw, progress, signal);

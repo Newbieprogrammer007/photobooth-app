@@ -247,8 +247,20 @@ body:has(.crop-dialog[open]){overflow:hidden}
 .btn.cancel-frame{margin:0 0 12px}
 
 /* Latar di luar bingkai hasil */
-#bgOpen{margin:0 0 16px}
-#bgOpen svg{vertical-align:middle;margin-right:5px}
+#bgOpen,#stripAdd{margin:0 0 14px}
+#bgOpen svg,#stripAdd svg{vertical-align:middle;margin-right:5px}
+.strip-box{flex:none;background:#fff7ed;border:2px solid #fdba74;border-radius:16px;padding:10px 12px;margin-bottom:12px}
+.camera-card .strip-box{margin:12px 0 0}
+.strip-box h2,.strip-box p{margin:0 0 8px}
+.strip-box p{color:var(--color-muted-fg);font-size:.9rem}
+.strip-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.strip-actions .btn{flex:1}
+#stripName{overflow-wrap:anywhere;font-size:.88rem}
+#stripRemove{border:0;background:none;color:var(--color-danger);font:inherit;font-weight:650;font-size:.85rem;text-decoration:underline;cursor:pointer;flex:none;min-height:36px}
+#stripPicker .fx-tabs{background:#fff}
+#stripCount{float:right;font-size:.92rem}
+#bgSources{margin-top:14px}
+.bg-choices.paired{grid-template-columns:repeat(3,minmax(0,1fr))}
 body:has(#bgDialog[open]){overflow:hidden}
 #bgPreview{max-width:100%;max-height:100%;width:auto;height:auto;flex:none;touch-action:none;user-select:none;cursor:grab}
 #bgPreview:active{cursor:grabbing}
@@ -273,7 +285,7 @@ body:has(#bgDialog[open]){overflow:hidden}
 #bgColorRow,.bg-size{font-weight:700}
 #bgColorRow{margin-bottom:14px}
 #bgColor{height:40px;width:74px;cursor:pointer}
-#bgSize{width:100%;margin:0;accent-color:var(--color-primary);height:36px;cursor:pointer}
+#bgSize,#bgAngle{width:100%;margin:0;accent-color:var(--color-primary);height:36px;cursor:pointer}
 .bg-actions{padding:10px 0 5px}
 .bg-actions .btn{min-width:0;padding:8px}
 @media(max-width:380px),(max-height:680px){
