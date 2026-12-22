@@ -19,6 +19,34 @@ export function todayText() {
   return new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
+// Setiap lapisan menggambar tulisan dalam urutan tetap, termasuk di pita dan balon.
+// Simpan posisi per konteks agar dua tulisan yang sama bisa diedit terpisah.
+const textLayers = new WeakMap();
+export function drawTextLayer(ctx, layer, values, paint) {
+  const fields = [];
+  textLayers.set(ctx, { layer, values, fields });
+  try { paint(); } finally { textLayers.delete(ctx); }
+  return fields;
+}
+export function frameLabel(ctx, original, limit = 48) {
+  const state = textLayers.get(ctx);
+  if (!state || original === '♡') return original;
+  const key = state.layer + state.fields.length;
+  state.fields.push({ key, original, limit });
+  return state.values?.[key] ?? original;
+}
+function paintLabel(ctx, original, x, y, width) {
+  const value = frameLabel(ctx, original);
+  if (value === original) return ctx.fillText(original, x, y);
+  if (!value) return;
+  // Latar dan posisi huruf tetap sama. Perkecil tulisan panjang agar muat.
+  const transform = ctx.getTransform();
+  const frameWidth = ctx.canvas.width / Math.hypot(transform.a, transform.b);
+  const centered = !transform.e && Math.abs(x - frameWidth / 2) < 2;
+  const maxWidth = width ?? (centered ? frameWidth * .91 : ctx.measureText(original).width * 1.08);
+  ctx.fillText(value, x, y, maxWidth);
+}
+
 export function roundRect(ctx, x, y, w, h, r) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
@@ -191,7 +219,7 @@ export function bubble(ctx, x, y, w, h, text, opts = {}) {
   ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.fillStyle = fill; ctx.beginPath(); ctx.ellipse(x + w / 2, y + h / 2, w / 2 - ctx.lineWidth, h / 2 - ctx.lineWidth, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = color; ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(text, x + w / 2, y + h / 2 + 2);
+  paintLabel(ctx, text, x + w / 2, y + h / 2 + 2, w * .88);
   ctx.restore();
 }
 
@@ -233,7 +261,7 @@ export function tape(ctx, x, y, w, h, angle, color, text, textColor = '#111', fo
   ctx.closePath(); ctx.fill();
   if (text) {
     ctx.fillStyle = textColor; ctx.font = font || `800 ${h * 0.5}px ${SANS}`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 0, 2);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; paintLabel(ctx, text, 0, 2, w * .94);
   }
   ctx.restore();
 }
@@ -257,7 +285,7 @@ export function zigzag(ctx, x, y, w, amp, color, lw, n = 7) {
 
 export function text(ctx, str, x, y, font, color, align = 'center', baseline = 'middle') {
   ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = baseline;
-  ctx.fillText(str, x, y);
+  paintLabel(ctx, str, x, y);
 }
 
 export function shadowed(ctx, blur, offY, color, fn) {

@@ -1,5 +1,5 @@
 import { FRAMES, CATEGORIES, frameById } from './frames.js';
-import { renderFrame, renderToCanvas, hitSlot } from './render.js';
+import { renderFrame, renderToCanvas, hitSlot, frameTextFields } from './render.js';
 import { FaceCounter, poseList, peopleSvg } from './poses.js';
 import { CUSTOM_CATEGORY, fileToWorkCanvas, saveCustom, loadCustomFrames, dbDel } from './custom-frames.js';
 import { openEditor } from './editor.js';
@@ -29,6 +29,10 @@ let dropTarget = -1;
 let filter = store.get('filter', { id: 'normal', bright: 1 });
 if (!FILTERS.some(f => f.id === filter.id)) filter = { id: 'normal', bright: 1 };
 let stickers = [], selSticker = -1, textColor = '#FFFFFF';
+const frameEdits = new Map();
+const currentTexts = () => frameEdits.get(frame.id);
+const savedDelay = store.get('delay', 3);
+let delay = [3, 5, 10].includes(savedDelay) ? savedDelay : 3;
 
 const n = () => frame.slots.length;
 const filledSlots = () => photos.slice(0, n()).filter(Boolean).length;
@@ -74,7 +78,7 @@ new ResizeObserver(() => layoutStage(false)).observe(stageWrap);
 // berdasarkan ukuran & orientasi (simulator perangkat sering tidak mengirim info sentuh); sentuh landscape berapa pun ukurannya
 const LAND_Q = '(orientation: landscape) and (max-width: 1400px), (orientation: landscape) and (hover: none) and (pointer: coarse)';
 const landMq = matchMedia(LAND_Q);
-const landItems = ['.filter-box', '.controls', '#shootBtn', '#shootHint', '#resetBox'].map(q => document.querySelector(q));
+const landItems = ['#photoTools', '.filter-box', '.controls', '#shootBtn', '#shootHint', '#resetBox'].map(q => document.querySelector(q));
 const landTools = document.createElement('div'); landTools.className = 'land-tools';
 function applyLand() {
   const on = landMq.matches, cam = document.querySelector('.camera-card'), side = document.querySelector('.side-card');
@@ -98,6 +102,7 @@ const landTab = { select: 'bingkai', result: 'unduh' };
 const landTabBar = document.createElement('div'); landTabBar.className = 'land-tabs'; landTabBar.setAttribute('role', 'tablist'); landTabBar.setAttribute('aria-label', 'Menu');
 (function markLand() {
   const mark = (el, v) => el && el.setAttribute('data-lt', v);
+  mark($('photoTools'), 'bingkai foto');
   mark(document.querySelector('.filter-box'), 'efek'); mark(document.querySelector('.controls'), 'bingkai');
   mark($('shootBtn'), 'bingkai'); mark($('shootHint'), 'bingkai'); mark($('resetBox'), 'bingkai unduh'); mark($('selectPanel'), 'bingkai');
   for (const el of $('resultPanel').children) {
@@ -143,7 +148,7 @@ function draw() {
   renderFrame(sctx, frame, dispScale * dpr, {
     sources: photos.slice(0, n()).map((p, i) => (i === a ? null : p)),
     live: a >= 0 && video.readyState >= 2 ? { index: a, video: camSource(slotAspect(a)), mirror: facing === 'user' } : null,
-    filter, stickers,
+    filter, stickers, texts: currentTexts(),
     ui: {
       selected: mode === 'result' ? new Set([...selected].filter(i => i < n())) : null, active: a, dropTarget,
       sticker: mode === 'result' ? selSticker : -1, handleR: handleRadius(),
@@ -314,6 +319,16 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) kick
 
 // ---------------- Memotret ----------------
 let captureCount = 0;
+const timerBtns = $('timerOptions').querySelectorAll('button');
+function renderTimer() {
+  timerBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.seconds === delay)));
+}
+timerBtns.forEach(b => b.onclick = () => {
+  delay = +b.dataset.seconds;
+  store.set('delay', delay);
+  renderTimer();
+});
+renderTimer();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function capture() {
   const src = camSource(slotAspect(activeSlot())), w = src.videoWidth || src.width, h = src.videoHeight || src.height;
@@ -347,12 +362,17 @@ function startBurst() {
 }
 async function shootInto(targets) {
   if (!cameraOn && !(await startCamera())) return;
-  shooting = true; faces.paused = true; updateUi(); hidePoseForShot(true);
-  if (touchShutter.matches) $('stage').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  shooting = true; faces.paused = true; galleryMessage(''); updateUi();
+  if (!landMq.matches) stageEl.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'instant' : 'smooth' });
   for (const idx of targets) {
-    retakeTarget = idx; refresh();
+    retakeTarget = idx; hidePoseForShot(false); refresh();
+    $('progressText').textContent = `Foto ${idx + 1} dari ${n()}`;
     const stopBurst = startBurst();
-    for (let k = 3; k > 0; k--) { countdownEl.textContent = String(k); countdownEl.hidden = false; await sleep(reduceMotion ? 700 : 900); }
+    for (let k = delay; k > 0; k--) {
+      if (k === 1) hidePoseForShot(true);
+      countdownEl.textContent = String(k); countdownEl.hidden = false;
+      await sleep(1000);
+    }
     countdownEl.hidden = true;
     const burst = stopBurst();
     photos[idx] = capture(); photos[idx]._burst = burst; thumbCache.delete(photos[idx]);
@@ -360,7 +380,7 @@ async function shootInto(targets) {
     if (!reduceMotion) { flashEl.hidden = false; setTimeout(() => { flashEl.hidden = true; }, 350); }
     nextPose(); await sleep(450);
   }
-  retakeTarget = -1; shooting = false; faces.paused = false; hidePoseForShot(false);
+  retakeTarget = -1; shooting = false; faces.paused = false; hideForShot = false;
   selected.clear();
   if (allFilled()) { mode = 'result'; frameBackup = null; }
   updateUi(); refresh(); scheduleBlob();
@@ -382,6 +402,82 @@ shootBtn.onclick = () => {
   if (targets.length) shootInto(targets);
 };
 
+// ---------------- Foto dari galeri ----------------
+const galleryInput = $('galleryInput');
+function galleryMessage(text) {
+  $('galleryMsg').textContent = text;
+  $('galleryMsg').hidden = !text;
+}
+$('galleryBtn').onclick = () => galleryInput.click();
+galleryInput.onchange = async () => {
+  const files = Array.from(galleryInput.files);
+  galleryInput.value = '';
+  if (!files.length || shooting) return;
+  const targets = mode === 'result' ? [...selected] : [];
+  for (let i = 0; i < n(); i++) if (!photos[i]) targets.push(i);
+  // Batasi jumlah kanvas besar yang ditahan di memori ponsel.
+  const extraLimit = Math.max(0, 6 - Math.max(0, photos.length - n()));
+  const capacity = targets.length + extraLimit;
+  const main = document.querySelector('main');
+  main.inert = true;
+  let added = 0, failed = 0;
+  try {
+    for (const file of files) {
+      if (added >= capacity) break;
+      galleryMessage(`Membuka foto ${added + failed + 1} dari ${files.length}…`);
+      try {
+        const photo = await fileToWorkCanvas(file);
+        if (!photo.width || !photo.height) throw new Error('Ukuran foto tidak valid');
+        photo._id = ++captureCount;
+        photos[targets[added] ?? photos.length] = photo;
+        added++;
+      } catch { failed++; }
+    }
+  } finally { main.inert = false; }
+  const remaining = files.length - added - failed;
+  const messages = [];
+  if (failed) messages.push(`${failed} foto tidak bisa dibuka. Coba JPG, PNG, atau WebP.`);
+  if (remaining) messages.push(`${remaining} foto tidak dimasukkan. Maksimal 6 foto cadangan.`);
+  if (added) {
+    showMsg(''); selected.clear(); selectSticker(-1);
+    $('downloadMsg').textContent = '';
+    if (allFilled()) {
+      mode = 'result'; frameBackup = null;
+      landTab.result = messages.length || added > targets.length ? 'foto' : 'unduh';
+    } else messages.unshift(`${filledSlots()} dari ${n()} slot terisi. Tambah dari galeri atau lanjut dengan kamera.`);
+    updateUi(); refresh(); scheduleBlob();
+    if (landMq.matches) document.querySelector('.side-card').scrollTop = 0;
+    else $('stage').scrollIntoView({ block: 'nearest' });
+  }
+  galleryMessage(messages.join(' '));
+};
+
+// ---------------- Teks bawaan bingkai ----------------
+let fieldsFrame;
+function renderFrameFields() {
+  const fields = frameTextFields(frame);
+  const box = $('frameTextBox'), container = $('frameFields');
+  fieldsFrame = frame;
+  box.hidden = !fields.length;
+  container.replaceChildren();
+  fields.forEach(({ key, original, limit }, i) => {
+    const label = document.createElement('label');
+    label.className = 'field';
+    label.textContent = `Teks ${i + 1} · ${original}`;
+    const input = document.createElement('input');
+    input.type = 'text'; input.maxLength = limit; input.autocomplete = 'off';
+    input.placeholder = 'Tanpa teks'; input.value = currentTexts()?.[key] ?? original;
+    input.oninput = () => {
+      frameEdits.set(frame.id, { ...currentTexts(), [key]: input.value });
+      gifReset(); draw(); scheduleBlob();
+    };
+    label.appendChild(input); container.appendChild(label);
+  });
+}
+$('restoreText').onclick = () => {
+  frameEdits.delete(frame.id); renderFrameFields(); gifReset(); draw(); scheduleBlob();
+};
+
 // ---------------- Panel pilih bingkai ----------------
 const thumbFrameCache = new Map();
 function frameThumb(f) {
@@ -401,7 +497,7 @@ function renderTabs() {
     tabs.appendChild(b);
   });
   const cur = tabs.querySelector('[aria-selected="true"]');
-  if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+  if (cur) tabs.scrollLeft += cur.getBoundingClientRect().left - tabs.getBoundingClientRect().left + (cur.offsetWidth - tabs.clientWidth) / 2;
   tabs.onkeydown = e => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const list = [...tabs.children]; const i = list.findIndex(x => x.getAttribute('aria-selected') === 'true');
@@ -444,7 +540,7 @@ function renderFrameList() {
     list.appendChild(p);
   }
   const cur = list.querySelector('[aria-pressed="true"]');
-  if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (cur && !document.body.classList.contains('intro-open')) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function askDelete(f, list) {
   list.querySelectorAll('.del-confirm').forEach(x => x.remove());
@@ -465,7 +561,7 @@ const escapeHtml = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;',
 
 function setFrame(id, keepCategory) {
   const f = findFrame(id); if (!f || shooting) return;
-  frame = f; store.set('frame', f.id);
+  frame = f; store.set('frame', f.id); galleryMessage('');
   if (!keepCategory) { category = f.category; }
   // pindahkan foto ke bingkai baru sesuai urutan; yang tidak muat jadi foto cadangan
   const list = photos.filter(Boolean);
@@ -508,6 +604,10 @@ function renderTray() {
 function toggleSelect(i) {
   if (selected.has(i)) selected.delete(i);
   else { if (selected.size >= 2) selected.delete([...selected][0]); selected.add(i); }
+  if (selected.size && landMq.matches && landTab.result !== 'foto') {
+    landTab.result = 'foto';
+    document.querySelector('.side-card').scrollTop = 0;
+  }
   updateUi(); draw();
 }
 function swapPhotos(a, b) {
@@ -525,7 +625,7 @@ $('clearSelBtn').onclick = () => { selected.clear(); updateUi(); draw(); };
 let frameBackup = null;
 $('changeFrameBtn').onclick = () => {
   frameBackup = {
-    frameId: frame.id, category, photos: photos.slice(), filter: { ...filter },
+    frameId: frame.id, category, photos: photos.slice(), filter: { ...filter }, texts: currentTexts(),
     stickers: stickers.map(s => ({ ...s })),
   };
   mode = 'select'; selected.clear(); selSticker = -1; updateUi(); draw(); renderFrameList();
@@ -535,6 +635,7 @@ $('cancelFrameBtn').onclick = () => {
   frameBackup = null;
   if (!findFrame(b.frameId)) { updateUi(); return; }   // bingkai lama sudah dihapus
   if (frame.id !== b.frameId) setFrame(b.frameId);
+  frameEdits.set(frame.id, b.texts); renderFrameFields();
   category = b.category; store.set('cat', category);
   photos = b.photos.slice(); filter = { ...b.filter }; store.set('filter', filter);
   stickers = b.stickers.map(s => ({ ...s })); selSticker = -1;
@@ -543,13 +644,15 @@ $('cancelFrameBtn').onclick = () => {
   updateUi(); stickersChanged(); refresh(); scheduleBlob();
   $('changeFrameBtn').focus();
 };
-$('seeResultBtn').onclick = () => { if (allFilled()) { frameBackup = null; mode = 'result'; updateUi(); draw(); } };
+$('seeResultBtn').onclick = () => { if (allFilled()) { frameBackup = null; mode = 'result'; updateUi(); draw(); scheduleBlob(); } };
 
 // reset
 $('resetBtn').onclick = () => { $('resetConfirm').hidden = false; $('resetNo').focus(); };
 $('resetNo').onclick = () => { $('resetConfirm').hidden = true; };
 $('resetYes').onclick = () => {
   photos = new Array(n()).fill(null); selected.clear(); mode = 'select'; $('resetConfirm').hidden = true;
+  frameEdits.clear(); renderFrameFields(); galleryMessage('');
+  $('frameTextBox').open = false;
   clearStickers(); gifReset(); frameBackup = null;
   updateUi(); refresh();
 };
@@ -648,7 +751,7 @@ function scheduleBlob() {
   blobTimer = setTimeout(() => { blobPromise = makeBlob(); }, 300);
 }
 function makeBlob() {
-  const c = renderToCanvas(frame, 2400, { sources: photos.slice(0, n()), numbers: false, filter, stickers });
+  const c = renderToCanvas(frame, 2400, { sources: photos.slice(0, n()), numbers: false, filter, stickers, texts: currentTexts() });
   return new Promise(r => c.toBlob(r, 'image/png'));
 }
 function fileName(ext = 'png') {
@@ -684,8 +787,9 @@ $('downloadBtn').onclick = async () => {
 };
 
 // ---------------- Animasi boomerang ----------------
-let gifResult = null, gifBusy = false;
+let gifResult = null, gifBusy = false, gifRevision = 0;
 function gifReset() {
+  gifRevision++;
   gifResult = null;
   const img = $('gifPreview'); if (img.src) { URL.revokeObjectURL(img.src); img.removeAttribute('src'); }
   showGifPreview(false);
@@ -700,8 +804,9 @@ async function ensureGif(btn) {
     const label = btn.textContent; gifBusy = true;
     $('gifBtn').disabled = $('gifDlBtn').disabled = true;
     msg.textContent = 'Membuat animasi… 0%';
-    gifJob = makeBoomerang(frame, list, { filter, stickers }, p => { const t = `Membuat animasi… ${Math.round(p * 100)}%`; msg.textContent = t; btn.textContent = `${Math.round(p * 100)}%`; })
-      .then(r => { gifResult = r; msg.textContent = ''; return r; })
+    const revision = gifRevision;
+    gifJob = makeBoomerang(frame, list, { filter, stickers, texts: currentTexts() }, p => { const t = `Membuat animasi… ${Math.round(p * 100)}%`; msg.textContent = t; btn.textContent = `${Math.round(p * 100)}%`; })
+      .then(r => { msg.textContent = ''; if (revision !== gifRevision) return null; gifResult = r; return r; })
       .finally(() => { gifJob = null; gifBusy = false; btn.textContent = label; $('gifBtn').disabled = $('gifDlBtn').disabled = false; });
   }
   return gifJob;
@@ -938,11 +1043,12 @@ function updatePoseText(animate) {
 function nextPose() { poseIdx++; updatePoseText(true); }
 function showPoseUi() {
   // saran gaya hanya saat memotret; di panel hasil kartu tidak menutupi foto
-  const visible = cameraOn && !hideForShot && mode !== 'result';
+  const visible = cameraOn && !hideForShot && (mode !== 'result' || shooting);
+  poseCard.classList.toggle('during-shot', shooting);
   poseCard.hidden = !visible || poseHidden;
   // HP/tablet: tombol lampu selalu di samping shutter dan berfungsi membuka/menutup kartu
   const toggle = touchShutter.matches;
-  poseShowBtn.hidden = !visible || (!toggle && !poseHidden);
+  poseShowBtn.hidden = shooting || !visible || (!toggle && !poseHidden);
   poseShowBtn.setAttribute('aria-label', poseHidden ? 'Tampilkan saran gaya' : 'Sembunyikan saran gaya');
   poseShowBtn.setAttribute('aria-pressed', String(!poseHidden));
 }
@@ -955,13 +1061,21 @@ poseCount.onchange = () => { manualCount = poseCount.value === 'auto' ? null : +
 // ---------------- UI umum ----------------
 function updateUi() {
   const result = mode === 'result';
+  if (fieldsFrame !== frame) renderFrameFields();
+  $('photoTools').hidden = shooting;
+  $('frameTextBox').inert = shooting;
+  $('resultPanel').inert = shooting;
+  $('galleryLabel').textContent = !result ? 'Dari galeri' : selected.size ? 'Ganti dari galeri' : 'Tambah cadangan';
+  const animated = hasBursts(photos.slice(0, n()));
+  $('gifBtn').hidden = $('gifDlBtn').hidden = !animated;
+  switchBtn.disabled = !cameraOn || shooting;
   $('selectPanel').hidden = result; $('resultPanel').hidden = !result;
   const empty = firstEmpty() >= 0, any = photos.some(Boolean);
   shootBtn.textContent = filledSlots() > 0 && empty ? 'Lanjut foto' : 'Mulai foto';
   shootBtn.disabled = shooting || !empty || result;
-  shootHint.textContent = !cameraOn ? (touchShutter.matches ? 'Tekan tombol bulat di layar kamera untuk mengaktifkan kamera.' : 'Aktifkan kamera dulu untuk mulai foto.')
-    : shooting ? 'Bersiap… lihat ke kamera!'
-    : result ? 'Semua foto sudah diambil.'
+  shootHint.textContent = shooting ? 'Bersiap… lihat ke kamera!'
+    : result ? 'Semua slot sudah terisi.'
+    : !cameraOn ? (touchShutter.matches ? 'Ketuk tombol bulat untuk mengaktifkan kamera atau pilih foto dari galeri.' : 'Aktifkan kamera atau pilih foto dari galeri.')
     : empty ? `${frame.name}: ${n()} foto. Tekan tombol untuk mulai.` : 'Bingkai sudah penuh.';
   $('progressText').textContent = shooting ? `Foto ${Math.min(n(), filledSlots() + 1)} dari ${n()}` : (any ? `${filledSlots()} dari ${n()} slot terisi.` : `${frame.name} · ${n()} foto.`);
   $('seeResultBtn').hidden = !(allFilled() && !result);
@@ -996,17 +1110,23 @@ function updateUi() {
   setTimeout(() => btn.focus(), 50);
   const close = () => {
     document.body.classList.remove('intro-open'); box.classList.add('closing');
+    if (landMq.matches) document.querySelector('.side-card').scrollTop = 0;
     setTimeout(() => { box.hidden = true; }, 360);
     document.removeEventListener('keydown', onKey);
     window.scrollTo(0, 0);
   };
   const onKey = e => {
     if (e.key === 'Escape') { close(); skip.blur(); }
-    else if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === btn ? skip : btn).focus(); }
+    else if (e.key === 'Tab') {
+      const buttons = [...box.querySelectorAll('button:not([hidden])')];
+      const index = buttons.indexOf(document.activeElement);
+      e.preventDefault(); buttons[(index + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
+    }
   };
   document.addEventListener('keydown', onKey);
   btn.onclick = () => { close(); $('stage').scrollIntoView({ block: 'center' }); startCamera(); };
   skip.onclick = () => { close(); };
+  $('introGallery').onclick = () => { close(); galleryInput.click(); };
 })();
 
 // ---------------- Aplikasi yang bisa di-install (PWA) ----------------

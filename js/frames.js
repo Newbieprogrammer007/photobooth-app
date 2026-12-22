@@ -445,14 +445,15 @@ add({ id: 'kenangan', name: 'Kenangan', category: 'Estetik', w: SW, h: SH, slotF
     c.fillStyle = 'rgba(30,30,30,.7)'; [[120, 1520], [300, 1640], [760, 1515], [900, 1650]].forEach(([x, y]) => { c.beginPath(); c.ellipse(x, y, 12, 9, -0.4, 0, Math.PI * 2); c.fill(); c.fillRect(x + 9, y - 50, 3, 50); });
   },
   fg: (c, W) => {
-    const letters = 'kenangan'.split('');
+    const letters = Array.from(D.frameLabel(c, 'kenangan', 8));
     const cols = ['#5b3a29', '#c2410c', '#b91c1c', '#1d4ed8', '#7c2d12', '#ea580c', '#365314', '#9a3412'];
     const bgs = ['#f5f0e6', '#fcd9c4', '#e9d5b7', '#dbeafe', '#f5f0e6', '#fde68a', '#e7e5e4', '#fed7aa'];
     letters.forEach((ch, i) => {
-      const x = 90 + i * 115, y = 170;
+      const x = 90 + (8 - letters.length) * 57.5 + i * 115, y = 170;
       c.save(); c.translate(x, y); c.rotate((i % 2 ? 1 : -1) * 0.06);
       c.fillStyle = bgs[i]; c.fillRect(-52, -80, 104, 150);
-      D.text(c, ch, 0, -2, `900 ${120}px ${SERIF}`, cols[i]); c.restore();
+      c.font = `900 120px ${SERIF}`; c.fillStyle = cols[i]; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(ch, 0, -2, 100); c.restore();
     });
     // gulungan film
     c.fillStyle = '#0ea5e9'; D.roundRect(c, 140, 1560, 190, 110, 14); c.fill();

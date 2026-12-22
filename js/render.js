@@ -1,5 +1,5 @@
 // Mesin gambar bingkai: dipakai untuk kamera langsung, thumbnail, dan unduhan resolusi tinggi.
-import { roundRect, tornRect, heart } from './draw.js';
+import { roundRect, tornRect, heart, drawTextLayer } from './draw.js';
 import { filterOps, cssFilter, applyMatrix, canvasFilterSupported } from './filters.js';
 import { drawStickers, drawStickerUi } from './stickers.js';
 
@@ -127,17 +127,24 @@ function maskTint(s) {
 
 // Latar statis disimpan per bingkai dan ukuran supaya tidak digambar ulang setiap frame kamera.
 const bgCache = new Map();
-function bgLayer(frame, scale, which = 'bg') {
+const textFields = new WeakMap();
+export function frameTextFields(frame) {
+  const layers = textFields.get(frame);
+  return [...(layers?.bg || []), ...(layers?.fg || [])];
+}
+function bgLayer(frame, scale, which, texts) {
   if (frame.custom || !frame[which]) return null;
   const key = which + ':' + frame.id + '@' + scale.toFixed(4);
-  let c = bgCache.get(key);
-  if (c) return c;
+  const cached = bgCache.get(key);
+  if (cached && cached.texts === texts) return cached.canvas;
   if (bgCache.size > 24) bgCache.clear();
-  c = document.createElement('canvas');
+  const c = document.createElement('canvas');
   c.width = Math.round(frame.w * scale); c.height = Math.round(frame.h * scale);
   const t = c.getContext('2d'); t.setTransform(scale, 0, 0, scale, 0, 0);
-  t.save(); frame[which](t, frame.w, frame.h); t.restore();
-  bgCache.set(key, c); return c;
+  const fields = drawTextLayer(t, which, texts, () => frame[which](t, frame.w, frame.h));
+  if (!textFields.has(frame)) textFields.set(frame, {});
+  textFields.get(frame)[which] = fields;
+  bgCache.set(key, { canvas: c, texts }); return c;
 }
 export function clearBgCache() { bgCache.clear(); }
 
@@ -145,14 +152,14 @@ export function clearBgCache() { bgCache.clear(); }
 export function renderFrame(ctx, frame, scale, opts = {}) {
   const W = frame.w, H = frame.h;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  const bg = bgLayer(frame, scale);
+  const bg = bgLayer(frame, scale, 'bg', opts.texts);
   if (bg) ctx.drawImage(bg, 0, 0);
   else { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, Math.round(W * scale), Math.round(H * scale)); }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   frame.slots.forEach((s, i) => drawSlotContent(ctx, frame, s, i, opts, scale));
   if (frame.custom) ctx.drawImage(frame.overlay, 0, 0, W, H);
   else {
-    const fg = bgLayer(frame, scale, 'fg');
+    const fg = bgLayer(frame, scale, 'fg', opts.texts);
     if (fg) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(fg, 0, 0); ctx.setTransform(scale, 0, 0, scale, 0, 0); }
   }
   if (opts.stickers && opts.stickers.length) drawStickers(ctx, opts.stickers);
