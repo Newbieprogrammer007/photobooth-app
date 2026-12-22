@@ -3,6 +3,7 @@
 
 export const FILTERS = [
   { id: 'normal', name: 'Normal', ops: [] },
+  { id: 'fisheye', name: 'Fish Eye', ops: [] },
   { id: 'korean', name: 'Korean Soft', ops: [['contrast', .9], ['saturate', .9], ['brightness', 1.11]] },
   { id: 'digicam', name: 'Digicam 2000s', ops: [['contrast', 1.22], ['saturate', 1.27], ['brightness', 1.06]] },
   { id: 'japanese', name: 'Japanese Film', ops: [['saturate', .78], ['contrast', .91], ['brightness', 1.05], ['hue-rotate', -7]] },

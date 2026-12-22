@@ -1,6 +1,7 @@
 // Lapisan lokal pada foto, sebelum dipotong oleh bentuk slot dan diberi bingkai.
 import { rng } from './draw.js';
 import { canvasFilterSupported } from './filters.js';
+import { fishEye } from './fisheye.js';
 
 let grainTile;
 function filmGrain(ctx, w, h, amount) {
@@ -133,6 +134,7 @@ export function paintEffects(ctx, f, index, gray, capturedAt) {
   if (!f) return;
   const { width: w, height: h } = ctx.canvas;
   const strength = (f.intensity ?? 100) / 100;
+  if (f.id === 'fisheye' && strength) fishEye(ctx, strength);
   const digicam = f.id === 'digicam' ? strength : 0;
   const japanese = f.id === 'japanese' ? strength : 0;
   const korean = f.id === 'korean' ? strength : 0;

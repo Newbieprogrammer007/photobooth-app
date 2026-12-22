@@ -1,4 +1,5 @@
 import { cropArea, renderCropPreview } from './render.js';
+import { fishEyePoint } from './fisheye.js';
 
 const $ = id => document.getElementById(id);
 const dialog = $('cropDialog'), canvas = $('cropCanvas'), zoom = $('cropZoom');
@@ -49,6 +50,11 @@ export function editGalleryPhotos(frame, opts, initial, thumbnail, onApply) {
 
   // Pertahankan titik foto di bawah jari saat mencubit, termasuk ketika titik tengah bergeser.
   function move(amount, from = center, to = from) {
+    if (opts.filter?.id === 'fisheye' && opts.filter.intensity) {
+      const strength = opts.filter.intensity / 100;
+      from = fishEyePoint(from, slot.w, slot.h, strength);
+      to = fishEyePoint(to, slot.w, slot.h, strength);
+    }
     const area = value => cropArea(photo, slot.w, slot.h, value);
     const before = area(crop);
     const factor = Math.max(1, Math.min(4, amount));
