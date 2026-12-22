@@ -12,9 +12,27 @@ export function srcSize(src) {
   };
 }
 
-function drawCover(ctx, src, x, y, w, h, mirror) {
+// Titik fokus dan area potong adalah pecahan ukuran foto asli. Batasnya dihitung
+// ulang untuk tiap slot, termasuk saat foto ditukar atau berganti bingkai.
+export function cropArea(src, w, h, crop) {
+  const ratio = (w / h) / (src.width / src.height);
+  const width = Math.min(1, ratio) / crop.zoom;
+  const height = Math.min(1, 1 / ratio) / crop.zoom;
+  return {
+    x: Math.max(0, Math.min(1 - width, crop.x - width / 2)),
+    y: Math.max(0, Math.min(1 - height, crop.y - height / 2)),
+    width, height,
+  };
+}
+
+function drawCover(ctx, src, x, y, w, h, mirror, crop) {
   const { w: sw, h: sh } = srcSize(src);
   if (!sw || !sh) return;
+  if (crop) {
+    const rect = cropArea(src, w, h, crop);
+    ctx.drawImage(src, rect.x * sw, rect.y * sh, rect.width * sw, rect.height * sh, x, y, w, h);
+    return;
+  }
   const k = Math.max(w / sw, h / sh);
   const dw = sw * k, dh = sh * k;
   if (mirror) {
@@ -48,13 +66,13 @@ const tmpCanvas = document.createElement('canvas');
 const coverCanvas = document.createElement('canvas');
 
 // Foto/kamera digambar "cover" ke kanvas sementara seukuran slot (piksel layar), lalu difilter.
-function filteredCover(src, tw, th, mirror, ops) {
+function filteredCover(src, tw, th, mirror, ops, crop) {
   if (coverCanvas.width !== tw || coverCanvas.height !== th) { coverCanvas.width = tw; coverCanvas.height = th; }
   const t = coverCanvas.getContext('2d', { willReadFrequently: !canvasFilterSupported() });
   t.setTransform(1, 0, 0, 1, 0, 0); t.clearRect(0, 0, tw, th);
   const native = ops.length && canvasFilterSupported();
   if (native) t.filter = cssFilter(ops);
-  drawCover(t, src, 0, 0, tw, th, mirror);
+  drawCover(t, src, 0, 0, tw, th, mirror, crop);
   if (native) t.filter = 'none';
   else if (ops.length) t.putImageData(applyMatrix(t.getImageData(0, 0, tw, th), ops), 0, 0);
   return coverCanvas;
@@ -63,6 +81,7 @@ function filteredCover(src, tw, th, mirror, ops) {
 function drawSlotContent(ctx, frame, s, i, opts, scale) {
   const live = opts.live && opts.live.index === i ? opts.live : null;
   const src = live ? live.video : (opts.sources ? opts.sources[i] : null);
+  const crop = opts.crop ?? src?._crop;
   const ops = filterOps(opts.filter, frame.grayscale);
   if (s.type === 'mask') {
     if (!src) return placeholder(ctx, frame, s, i, opts);
@@ -71,7 +90,7 @@ function drawSlotContent(ctx, frame, s, i, opts, scale) {
     if (tmpCanvas.width !== tw || tmpCanvas.height !== th) { tmpCanvas.width = tw; tmpCanvas.height = th; }
     const t = tmpCanvas.getContext('2d');
     t.setTransform(1, 0, 0, 1, 0, 0); t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, tw, th);
-    t.drawImage(filteredCover(src, tw, th, live && live.mirror, ops), 0, 0);
+    t.drawImage(filteredCover(src, tw, th, live && live.mirror, ops, crop), 0, 0);
     t.globalCompositeOperation = 'destination-in';
     t.drawImage(s.mask, 0, 0, tw, th);
     t.globalCompositeOperation = 'source-over';
@@ -88,7 +107,7 @@ function drawSlotContent(ctx, frame, s, i, opts, scale) {
     if (src) {
       const bw = s.w + g * 2, bh = s.h + g * 2;
       const tw = Math.max(1, Math.round(bw * scale)), th = Math.max(1, Math.round(bh * scale));
-      ctx.drawImage(filteredCover(src, tw, th, live && live.mirror, ops), s.x - g, s.y - g, bw, bh);
+      ctx.drawImage(filteredCover(src, tw, th, live && live.mirror, ops, crop), s.x - g, s.y - g, bw, bh);
     } else placeholderFill(ctx, frame, s, i, opts);
     ctx.restore();
     if (s.stroke) { ctx.strokeStyle = s.stroke; ctx.lineWidth = s.strokeW || 6; roundRect(ctx, s.x, s.y, s.w, s.h, s.r ?? 0); ctx.stroke(); }
@@ -147,6 +166,22 @@ function bgLayer(frame, scale, which, texts) {
   bgCache.set(key, { canvas: c, texts }); return c;
 }
 export function clearBgCache() { bgCache.clear(); }
+
+// Tampilkan slot yang sedang diatur secara tegak, termasuk masker dan dekorasi di depannya.
+export function renderCropPreview(canvas, frame, index, opts) {
+  const s = frame.slots[index], ctx = canvas.getContext('2d');
+  const scale = canvas.width / s.w;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.scale(scale, canvas.height / s.h);
+  ctx.rotate(-(s.rot || 0) * DEG);
+  ctx.translate(-s.x - s.w / 2, -s.y - s.h / 2);
+  drawSlotContent(ctx, frame, s, index, opts, scale);
+  const fg = frame.custom ? frame.overlay : bgLayer(frame, Math.min(1, scale), 'fg', opts.texts);
+  if (fg) ctx.drawImage(fg, 0, 0, frame.w, frame.h);
+  if (opts.stickers?.length) drawStickers(ctx, opts.stickers);
+}
 
 // opts: { sources, live:{index, video, mirror}, numbers, ui:{selected:Set, active, dropTarget} }
 export function renderFrame(ctx, frame, scale, opts = {}) {

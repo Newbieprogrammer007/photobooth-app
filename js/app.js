@@ -3,6 +3,7 @@ import { renderFrame, renderToCanvas, hitSlot, frameTextFields } from './render.
 import { FaceCounter, poseList, peopleSvg } from './poses.js';
 import { CUSTOM_CATEGORY, fileToWorkCanvas, saveCustom, loadCustomFrames, dbDel } from './custom-frames.js';
 import { openEditor } from './editor.js';
+import { defaultCrop, editGalleryPhotos } from './crop.js';
 import { FILTERS } from './filters.js';
 import { EMOJIS, TEXT_COLORS, hitSticker, measure } from './stickers.js';
 import { makeBoomerang, hasBursts } from './anim.js';
@@ -78,7 +79,7 @@ new ResizeObserver(() => layoutStage(false)).observe(stageWrap);
 // berdasarkan ukuran & orientasi (simulator perangkat sering tidak mengirim info sentuh); sentuh landscape berapa pun ukurannya
 const LAND_Q = '(orientation: landscape) and (max-width: 1400px), (orientation: landscape) and (hover: none) and (pointer: coarse)';
 const landMq = matchMedia(LAND_Q);
-const landItems = ['#photoTools', '.filter-box', '.controls', '#shootBtn', '#shootHint', '#resetBox'].map(q => document.querySelector(q));
+const landItems = ['#cropBtn', '#photoTools', '.filter-box', '.controls', '#shootBtn', '#shootHint', '#resetBox'].map(q => document.querySelector(q));
 const landTools = document.createElement('div'); landTools.className = 'land-tools';
 function applyLand() {
   const on = landMq.matches, cam = document.querySelector('.camera-card'), side = document.querySelector('.side-card');
@@ -429,6 +430,7 @@ galleryInput.onchange = async () => {
         const photo = await fileToWorkCanvas(file);
         if (!photo.width || !photo.height) throw new Error('Ukuran foto tidak valid');
         photo._id = ++captureCount;
+        photo._crop = defaultCrop;
         photos[targets[added] ?? photos.length] = photo;
         added++;
       } catch { failed++; }
@@ -451,6 +453,21 @@ galleryInput.onchange = async () => {
   }
   galleryMessage(messages.join(' '));
 };
+
+// ---------------- Posisi foto galeri ----------------
+function openCrop(index) {
+  if (shooting || !photos[index]?._crop || index >= n()) return;
+  editGalleryPhotos(frame, {
+    sources: photos.slice(0, n()), filter, stickers, texts: currentTexts(),
+  }, index, photoThumb, () => {
+    $('downloadMsg').textContent = '';
+    gifReset(); refresh(); scheduleBlob();
+  });
+}
+function selectedGallery() {
+  return [...selected].find(i => i < n() && photos[i]?._crop);
+}
+$('cropBtn').onclick = () => openCrop(selectedGallery() ?? photos.findIndex(p => p?._crop));
 
 // ---------------- Teks bawaan bingkai ----------------
 let fieldsFrame;
@@ -626,6 +643,7 @@ let frameBackup = null;
 $('changeFrameBtn').onclick = () => {
   frameBackup = {
     frameId: frame.id, category, photos: photos.slice(), filter: { ...filter }, texts: currentTexts(),
+    crops: photos.map(p => p?._crop),
     stickers: stickers.map(s => ({ ...s })),
   };
   mode = 'select'; selected.clear(); selSticker = -1; updateUi(); draw(); renderFrameList();
@@ -638,6 +656,7 @@ $('cancelFrameBtn').onclick = () => {
   frameEdits.set(frame.id, b.texts); renderFrameFields();
   category = b.category; store.set('cat', category);
   photos = b.photos.slice(); filter = { ...b.filter }; store.set('filter', filter);
+  b.crops.forEach((crop, i) => { if (crop) photos[i]._crop = crop; });
   stickers = b.stickers.map(s => ({ ...s })); selSticker = -1;
   selected.clear(); mode = 'result';
   renderTabs(); renderFrameList(); renderFilters(); gifReset();
@@ -664,13 +683,14 @@ function stagePoint(e) {
   return { x: ((e.clientX - r.left) / r.width) * frame.w, y: ((e.clientY - r.top) / r.height) * frame.h };
 }
 canvas.addEventListener('click', e => {
-  if (suppressClick || mode !== 'result' || shooting) return;
+  if (suppressClick || shooting) return;
   const i = hitSlot(frame, ...Object.values(stagePoint(e)));
+  if (mode === 'select') { openCrop(i); return; }
   if (i >= 0 && photos[i]) toggleSelect(i);
 });
 canvas.addEventListener('mousemove', e => {
-  if (mode !== 'result') { canvas.classList.remove('picking'); return; }
-  const p = stagePoint(e); canvas.classList.toggle('picking', hitSlot(frame, p.x, p.y) >= 0);
+  const p = stagePoint(e), i = hitSlot(frame, p.x, p.y);
+  canvas.classList.toggle('picking', !shooting && i >= 0 && (mode === 'result' || !!photos[i]?._crop));
 });
 attachDrag(canvas, e => {
   if (mode !== 'result' || shooting) return -1;
@@ -911,7 +931,7 @@ function selectSticker(i) {
   stickersChanged();
 }
 document.addEventListener('keydown', e => {
-  if (mode !== 'result' || selSticker < 0) return;
+  if (mode !== 'result' || selSticker < 0 || $('cropDialog').open) return;
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); stickers.splice(selSticker, 1); selectSticker(-1); }
@@ -1063,6 +1083,9 @@ function updateUi() {
   const result = mode === 'result';
   if (fieldsFrame !== frame) renderFrameFields();
   $('photoTools').hidden = shooting;
+  $('cropBtn').hidden = shooting || !photos.slice(0, n()).some(p => p?._crop);
+  const galleryIndex = selectedGallery();
+  $('cropLabel').textContent = galleryIndex === undefined ? 'Atur posisi & zoom' : `Atur posisi & zoom foto ${galleryIndex + 1}`;
   $('frameTextBox').inert = shooting;
   $('resultPanel').inert = shooting;
   $('galleryLabel').textContent = !result ? 'Dari galeri' : selected.size ? 'Ganti dari galeri' : 'Tambah cadangan';

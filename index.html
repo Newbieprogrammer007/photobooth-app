@@ -96,6 +96,10 @@
       </div>
     </div>
 
+    <button type="button" id="cropBtn" class="btn btn-secondary" data-lt="bingkai foto unduh" aria-haspopup="dialog" hidden>
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
+      <span id="cropLabel">Atur posisi &amp; zoom</span>
+    </button>
     <div id="photoTools" class="photo-tools">
       <div class="photo-row">
         <div id="timerOptions" class="timer-options" role="group" aria-label="Waktu tunggu per foto">
@@ -187,6 +191,35 @@
     </div>
   </section>
 </main>
+
+<dialog id="cropDialog" class="card crop-dialog" aria-labelledby="cropTitle" aria-describedby="cropHint">
+  <div class="crop-layout">
+    <div class="crop-preview">
+      <canvas id="cropCanvas" tabindex="0" aria-label="Seret foto atau gunakan tombol panah untuk menggeser"></canvas>
+    </div>
+    <div class="crop-panel">
+      <div class="crop-heading">
+        <h2 id="cropTitle">Atur foto</h2>
+        <button type="button" id="cropReset">Atur ulang</button>
+      </div>
+      <div id="cropChoices" class="crop-choices" role="group" aria-label="Pilih foto galeri"></div>
+      <p id="cropHint" class="hint">Seret untuk menggeser, cubit untuk zoom.</p>
+      <div class="crop-heading">
+        <label for="cropZoom">Zoom</label>
+        <output id="cropPercent" for="cropZoom">100%</output>
+      </div>
+      <div class="crop-range">
+        <button id="cropLess" type="button" aria-label="Perkecil">−</button>
+        <input id="cropZoom" type="range" min="100" max="400" step="1" value="100">
+        <button id="cropMore" type="button" aria-label="Perbesar">+</button>
+      </div>
+      <div class="crop-actions">
+        <button type="button" id="cropCancel" class="btn">Batal</button>
+        <button type="button" id="cropSave" class="btn btn-primary">Terapkan</button>
+      </div>
+    </div>
+  </div>
+</dialog>
 
 <!-- Editor bingkai sendiri -->
 <div id="editor" class="editor" role="dialog" aria-modal="true" aria-labelledby="editorTitle" hidden>
