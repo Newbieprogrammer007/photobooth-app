@@ -93,7 +93,15 @@ function filteredCover(src, tw, th, mirror, crop, opts, frame, index) {
   return coverCanvas;
 }
 
-function drawSlotContent(ctx, frame, s, i, opts, scale) {
+// Strip kembar memakai satu indeks foto untuk dua posisi. Pakai hasil filter
+// yang sama agar kamera dan animasi tidak perlu diproses dua kali.
+function drawCopies(ctx, repeatX, draw) {
+  draw();
+  if (!repeatX) return;
+  ctx.save(); ctx.translate(repeatX, 0); draw(); ctx.restore();
+}
+
+function drawSlotContent(ctx, frame, s, i, opts, scale, repeatX) {
   const live = opts.live && opts.live.index === i ? opts.live : null;
   const src = live ? live.video : (opts.sources ? opts.sources[i] : null);
   const crop = opts.crop ?? src?._crop;
@@ -111,7 +119,8 @@ function drawSlotContent(ctx, frame, s, i, opts, scale) {
     ctx.drawImage(tmpCanvas, s.x, s.y, s.w, s.h);
     return;
   }
-  withSlotTransform(ctx, s, () => {
+  let image;
+  drawCopies(ctx, repeatX, () => withSlotTransform(ctx, s, () => {
     if (!frame.custom) drawCard(ctx, s);
     ctx.save();
     // sedikit diperbesar di bingkai unggahan supaya tidak ada celah di tepi lubang
@@ -121,11 +130,12 @@ function drawSlotContent(ctx, frame, s, i, opts, scale) {
     if (src) {
       const bw = s.w + g * 2, bh = s.h + g * 2;
       const tw = Math.max(1, Math.round(bw * scale)), th = Math.max(1, Math.round(bh * scale));
-      ctx.drawImage(filteredCover(src, tw, th, live && live.mirror, crop, opts, frame, i), s.x - g, s.y - g, bw, bh);
+      image ??= filteredCover(src, tw, th, live && live.mirror, crop, opts, frame, i);
+      ctx.drawImage(image, s.x - g, s.y - g, bw, bh);
     } else placeholderFill(ctx, frame, s, i, opts);
     ctx.restore();
     if (s.stroke) { ctx.strokeStyle = s.stroke; ctx.lineWidth = s.strokeW || 6; roundRect(ctx, s.x, s.y, s.w, s.h, s.r ?? 0); ctx.stroke(); }
-  });
+  }));
 }
 
 function placeholderFill(ctx, frame, s, i, opts) {
@@ -205,14 +215,14 @@ export function renderFrame(ctx, frame, scale, opts = {}) {
   if (bg) ctx.drawImage(bg, 0, 0);
   else { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, Math.round(W * scale), Math.round(H * scale)); }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  frame.slots.forEach((s, i) => drawSlotContent(ctx, frame, s, i, opts, scale));
+  frame.slots.forEach((s, i) => drawSlotContent(ctx, frame, s, i, opts, scale, frame.repeatX));
   if (frame.custom) ctx.drawImage(frame.overlay, 0, 0, W, H);
   else {
     const fg = bgLayer(frame, scale, 'fg', opts.texts);
     if (fg) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(fg, 0, 0); ctx.setTransform(scale, 0, 0, scale, 0, 0); }
   }
   if (opts.stickers && opts.stickers.length) drawStickers(ctx, opts.stickers);
-  if (opts.ui) drawUi(ctx, frame, opts.ui);
+  if (opts.ui) drawCopies(ctx, frame.repeatX, () => drawUi(ctx, frame, opts.ui));
   if (opts.ui && opts.ui.sticker >= 0 && opts.stickers && opts.stickers[opts.ui.sticker]) {
     drawStickerUi(ctx, opts.stickers[opts.ui.sticker], Math.max(frame.w, frame.h) / 260, opts.ui.handleR);
   }
@@ -243,6 +253,7 @@ function drawUi(ctx, frame, ui) {
 
 // Uji titik (dalam koordinat bingkai) terhadap slot; yang paling atas menang.
 export function hitSlot(frame, px, py) {
+  if (frame.repeatX && px >= frame.repeatX) px -= frame.repeatX;
   for (let i = frame.slots.length - 1; i >= 0; i--) {
     const s = frame.slots[i];
     if (s.type === 'mask') {

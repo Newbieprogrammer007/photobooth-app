@@ -1,6 +1,7 @@
 // Daftar bingkai bawaan. Tambah bingkai baru cukup dengan satu entri di FRAMES.
 // Setiap slot: { x, y, w, h, rot (derajat), r (sudut bulat), card (bingkai polaroid opsional) }.
 import * as D from './draw.js';
+import { arcadeFrames } from './arcade.js';
 
 export const CATEGORIES = [
   'Klasik', 'Pernikahan', 'Ulang Tahun', 'Liburan & Tahun Baru', 'Wisuda',
@@ -258,6 +259,7 @@ add({ id: 'kolase-wisuda', name: 'Kolase Wisuda', category: 'Wisuda', w: 1200, h
   fg: footer(1290, { color: '#FDE68A', title: 'Langkah Baru Dimulai', font: `italic 700 ${54}px ${SERIF}` }) });
 
 // ===== Lucu & Ceria =====
+arcadeFrames.forEach(add);
 {
   const L = grid(2, 2, { top: 160, foot: 230, r: 6 });
   add({ id: 'komik-pop', name: 'Komik Pop', category: 'Lucu & Ceria', ...L, slotFill: '#FEF9C3',
