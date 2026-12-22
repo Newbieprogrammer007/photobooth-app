@@ -1,0 +1,222 @@
+// Mesin gambar bingkai: dipakai untuk kamera langsung, thumbnail, dan unduhan resolusi tinggi.
+import { roundRect, tornRect, heart } from './draw.js';
+import { filterOps, cssFilter, applyMatrix, canvasFilterSupported } from './filters.js';
+import { drawStickers, drawStickerUi } from './stickers.js';
+
+const DEG = Math.PI / 180;
+
+export function srcSize(src) {
+  return {
+    w: src.videoWidth || src.naturalWidth || src.width,
+    h: src.videoHeight || src.naturalHeight || src.height,
+  };
+}
+
+function drawCover(ctx, src, x, y, w, h, mirror) {
+  const { w: sw, h: sh } = srcSize(src);
+  if (!sw || !sh) return;
+  const k = Math.max(w / sw, h / sh);
+  const dw = sw * k, dh = sh * k;
+  if (mirror) {
+    ctx.save(); ctx.translate(x + w / 2, 0); ctx.scale(-1, 1); ctx.translate(-(x + w / 2), 0);
+    ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.restore();
+  } else ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+}
+
+function withSlotTransform(ctx, s, fn) {
+  ctx.save();
+  if (s.rot) {
+    const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+    ctx.translate(cx, cy); ctx.rotate(s.rot * DEG); ctx.translate(-cx, -cy);
+  }
+  fn(); ctx.restore();
+}
+
+function drawCard(ctx, s) {
+  const c = s.card; if (!c) return;
+  const x = s.x - c.pad, y = s.y - c.pad, w = s.w + c.pad * 2, h = s.h + c.pad + c.bottom;
+  ctx.save();
+  if (c.shadow) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 10; }
+  if (c.torn) tornRect(ctx, x, y, w, h, Math.round(s.x + s.y), 8); else roundRect(ctx, x, y, w, h, c.radius || 0);
+  ctx.fillStyle = c.color; ctx.fill();
+  ctx.restore();
+  if (c.heart) heart(ctx, s.x + s.w / 2, s.y + s.h + c.bottom / 2 + 6, Math.min(40, c.bottom * 0.4), c.heart);
+}
+
+const tmpCanvas = document.createElement('canvas');
+const coverCanvas = document.createElement('canvas');
+
+// Foto/kamera digambar "cover" ke kanvas sementara seukuran slot (piksel layar), lalu difilter.
+function filteredCover(src, tw, th, mirror, ops) {
+  if (coverCanvas.width !== tw || coverCanvas.height !== th) { coverCanvas.width = tw; coverCanvas.height = th; }
+  const t = coverCanvas.getContext('2d', { willReadFrequently: !canvasFilterSupported() });
+  t.setTransform(1, 0, 0, 1, 0, 0); t.clearRect(0, 0, tw, th);
+  const native = ops.length && canvasFilterSupported();
+  if (native) t.filter = cssFilter(ops);
+  drawCover(t, src, 0, 0, tw, th, mirror);
+  if (native) t.filter = 'none';
+  else if (ops.length) t.putImageData(applyMatrix(t.getImageData(0, 0, tw, th), ops), 0, 0);
+  return coverCanvas;
+}
+
+function drawSlotContent(ctx, frame, s, i, opts, scale) {
+  const live = opts.live && opts.live.index === i ? opts.live : null;
+  const src = live ? live.video : (opts.sources ? opts.sources[i] : null);
+  const ops = filterOps(opts.filter, frame.grayscale);
+  if (s.type === 'mask') {
+    if (!src) return placeholder(ctx, frame, s, i, opts);
+    // gambar foto ke kanvas sementara lalu potong dengan masker
+    const tw = Math.max(1, Math.round(s.w * scale)), th = Math.max(1, Math.round(s.h * scale));
+    if (tmpCanvas.width !== tw || tmpCanvas.height !== th) { tmpCanvas.width = tw; tmpCanvas.height = th; }
+    const t = tmpCanvas.getContext('2d');
+    t.setTransform(1, 0, 0, 1, 0, 0); t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, tw, th);
+    t.drawImage(filteredCover(src, tw, th, live && live.mirror, ops), 0, 0);
+    t.globalCompositeOperation = 'destination-in';
+    t.drawImage(s.mask, 0, 0, tw, th);
+    t.globalCompositeOperation = 'source-over';
+    ctx.drawImage(tmpCanvas, s.x, s.y, s.w, s.h);
+    return;
+  }
+  withSlotTransform(ctx, s, () => {
+    if (!frame.custom) drawCard(ctx, s);
+    ctx.save();
+    // sedikit diperbesar di bingkai unggahan supaya tidak ada celah di tepi lubang
+    const g = frame.custom ? 2 : 0;
+    roundRect(ctx, s.x - g, s.y - g, s.w + g * 2, s.h + g * 2, frame.custom ? 0 : (s.r ?? 0));
+    ctx.clip();
+    if (src) {
+      const bw = s.w + g * 2, bh = s.h + g * 2;
+      const tw = Math.max(1, Math.round(bw * scale)), th = Math.max(1, Math.round(bh * scale));
+      ctx.drawImage(filteredCover(src, tw, th, live && live.mirror, ops), s.x - g, s.y - g, bw, bh);
+    } else placeholderFill(ctx, frame, s, i, opts);
+    ctx.restore();
+    if (s.stroke) { ctx.strokeStyle = s.stroke; ctx.lineWidth = s.strokeW || 6; roundRect(ctx, s.x, s.y, s.w, s.h, s.r ?? 0); ctx.stroke(); }
+  });
+}
+
+function placeholderFill(ctx, frame, s, i, opts) {
+  ctx.fillStyle = frame.slotFill || '#E2E8F0';
+  ctx.fillRect(s.x - 4, s.y - 4, s.w + 8, s.h + 8);
+  if (opts.numbers !== false) {
+    ctx.fillStyle = frame.numColor || '#94A3B8';
+    ctx.font = `900 ${Math.round(Math.min(s.w, s.h) * 0.32)}px system-ui,sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), s.x + s.w / 2, s.y + s.h / 2);
+  }
+}
+function placeholder(ctx, frame, s, i, opts) {
+  ctx.save();
+  ctx.globalAlpha = 0.9;
+  ctx.drawImage(maskTint(s), s.x, s.y, s.w, s.h);
+  ctx.restore();
+  if (opts.numbers !== false) {
+    ctx.fillStyle = '#64748B'; ctx.font = `900 ${Math.round(Math.min(s.w, s.h) * 0.25)}px system-ui,sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), s.x + s.w / 2, s.y + s.h / 2);
+  }
+}
+const tintCache = new WeakMap();
+function maskTint(s) {
+  let c = tintCache.get(s.mask);
+  if (c) return c;
+  c = document.createElement('canvas'); c.width = s.mask.width; c.height = s.mask.height;
+  const t = c.getContext('2d'); t.drawImage(s.mask, 0, 0); t.globalCompositeOperation = 'source-in';
+  t.fillStyle = '#CBD5E1'; t.fillRect(0, 0, c.width, c.height);
+  tintCache.set(s.mask, c); return c;
+}
+
+// Latar statis disimpan per bingkai dan ukuran supaya tidak digambar ulang setiap frame kamera.
+const bgCache = new Map();
+function bgLayer(frame, scale, which = 'bg') {
+  if (frame.custom || !frame[which]) return null;
+  const key = which + ':' + frame.id + '@' + scale.toFixed(4);
+  let c = bgCache.get(key);
+  if (c) return c;
+  if (bgCache.size > 24) bgCache.clear();
+  c = document.createElement('canvas');
+  c.width = Math.round(frame.w * scale); c.height = Math.round(frame.h * scale);
+  const t = c.getContext('2d'); t.setTransform(scale, 0, 0, scale, 0, 0);
+  t.save(); frame[which](t, frame.w, frame.h); t.restore();
+  bgCache.set(key, c); return c;
+}
+export function clearBgCache() { bgCache.clear(); }
+
+// opts: { sources, live:{index, video, mirror}, numbers, ui:{selected:Set, active, dropTarget} }
+export function renderFrame(ctx, frame, scale, opts = {}) {
+  const W = frame.w, H = frame.h;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const bg = bgLayer(frame, scale);
+  if (bg) ctx.drawImage(bg, 0, 0);
+  else { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, Math.round(W * scale), Math.round(H * scale)); }
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  frame.slots.forEach((s, i) => drawSlotContent(ctx, frame, s, i, opts, scale));
+  if (frame.custom) ctx.drawImage(frame.overlay, 0, 0, W, H);
+  else {
+    const fg = bgLayer(frame, scale, 'fg');
+    if (fg) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(fg, 0, 0); ctx.setTransform(scale, 0, 0, scale, 0, 0); }
+  }
+  if (opts.stickers && opts.stickers.length) drawStickers(ctx, opts.stickers);
+  if (opts.ui) drawUi(ctx, frame, opts.ui);
+  if (opts.ui && opts.ui.sticker >= 0 && opts.stickers && opts.stickers[opts.ui.sticker]) {
+    drawStickerUi(ctx, opts.stickers[opts.ui.sticker], Math.max(frame.w, frame.h) / 260, opts.ui.handleR);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+function drawUi(ctx, frame, ui) {
+  const lw = Math.max(frame.w, frame.h) / 160;
+  frame.slots.forEach((s, i) => {
+    let color = null, dash = null;
+    if (ui.dropTarget === i) color = '#F97316';
+    else if (ui.selected && ui.selected.has(i)) color = '#2563EB';
+    else if (ui.active === i) { color = 'rgba(37,99,235,.9)'; dash = [lw * 3, lw * 2]; }
+    if (!color) return;
+    withSlotTransform(ctx, s, () => {
+      ctx.strokeStyle = color; ctx.lineWidth = lw; if (dash) ctx.setLineDash(dash);
+      ctx.strokeRect(s.x + lw / 2, s.y + lw / 2, s.w - lw, s.h - lw);
+      ctx.setLineDash([]);
+      if (ui.selected && ui.selected.has(i)) {
+        const order = [...ui.selected].indexOf(i) + 1, r = lw * 5;
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x + r * 1.4, s.y + r * 1.4, r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = `900 ${r * 1.2}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(order), s.x + r * 1.4, s.y + r * 1.45);
+      }
+    });
+  });
+}
+
+// Uji titik (dalam koordinat bingkai) terhadap slot; yang paling atas menang.
+export function hitSlot(frame, px, py) {
+  for (let i = frame.slots.length - 1; i >= 0; i--) {
+    const s = frame.slots[i];
+    if (s.type === 'mask') {
+      if (px < s.x || py < s.y || px > s.x + s.w || py > s.y + s.h) continue;
+      const mx = Math.floor(((px - s.x) / s.w) * s.mask.width), my = Math.floor(((py - s.y) / s.h) * s.mask.height);
+      const a = maskAlpha(s, mx, my);
+      if (a > 100) return i;
+      continue;
+    }
+    let x = px, y = py;
+    if (s.rot) {
+      const cx = s.x + s.w / 2, cy = s.y + s.h / 2, a = -s.rot * DEG;
+      const dx = px - cx, dy = py - cy;
+      x = cx + dx * Math.cos(a) - dy * Math.sin(a); y = cy + dx * Math.sin(a) + dy * Math.cos(a);
+    }
+    if (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) return i;
+  }
+  return -1;
+}
+const alphaCache = new WeakMap();
+function maskAlpha(s, x, y) {
+  let d = alphaCache.get(s.mask);
+  if (!d) { d = s.mask.getContext('2d').getImageData(0, 0, s.mask.width, s.mask.height).data; alphaCache.set(s.mask, d); }
+  return d[(y * s.mask.width + x) * 4 + 3] || 0;
+}
+
+export function renderToCanvas(frame, longSide, opts = {}) {
+  const scale = longSide / Math.max(frame.w, frame.h);
+  const c = document.createElement('canvas');
+  c.width = Math.round(frame.w * scale); c.height = Math.round(frame.h * scale);
+  renderFrame(c.getContext('2d'), frame, scale, opts);
+  return c;
+}
