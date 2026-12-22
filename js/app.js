@@ -4,7 +4,8 @@ import { FaceCounter, poseList, peopleSvg } from './poses.js';
 import { CUSTOM_CATEGORY, fileToWorkCanvas, saveCustom, loadCustomFrames, dbDel } from './custom-frames.js';
 import { openEditor } from './editor.js';
 import { defaultCrop, editGalleryPhotos } from './crop.js';
-import { FILTERS } from './filters.js';
+import { photoSettings } from './filters.js';
+import { setupEffectControls } from './effect-controls.js';
 import { EMOJIS, TEXT_COLORS, hitSticker, measure } from './stickers.js';
 import { makeBoomerang, hasBursts } from './anim.js';
 
@@ -27,8 +28,8 @@ let selected = new Set();   // indeks foto (slot atau cadangan)
 let shooting = false, retakeTarget = -1;
 let stream = null, facing = 'user', cameraOn = false;
 let dropTarget = -1;
-let filter = store.get('filter', { id: 'normal', bright: 1 });
-if (!FILTERS.some(f => f.id === filter.id)) filter = { id: 'normal', bright: 1 };
+let filter = photoSettings(store.get('filter', null));
+let comparing = false;
 let stickers = [], selSticker = -1, textColor = '#FFFFFF';
 const frameEdits = new Map();
 const currentTexts = () => frameEdits.get(frame.id);
@@ -87,8 +88,15 @@ function applyLand() {
   document.body.classList.toggle('land', on); document.documentElement.classList.toggle('land', on);
   // tombol shutter, lampu, dan kartu saran gaya pindah ke kolom kamera (di samping layar, bukan menutupi foto)
   const floaters = [$('poseShowBtn'), $('poseCard'), $('shutterBar')];
-  if (on) { landItems.forEach(el => landTools.appendChild(el)); side.prepend(landTools); floaters.forEach(el => cam.appendChild(el)); $('shutterBar').prepend($('poseShowBtn')); }
-  else { landItems.forEach(el => cam.appendChild(el)); landTools.remove(); floaters.forEach(el => stageEl.appendChild(el)); }
+  if (on) {
+    if ($('fxDialog').open) { $('fxDialog').close(); landTab[mode] = 'efek'; }
+    landItems.forEach(el => landTools.appendChild(el)); side.prepend(landTools); floaters.forEach(el => cam.appendChild(el)); $('shutterBar').prepend($('poseShowBtn'));
+  } else {
+    landItems.forEach(el => cam.appendChild(el)); $('fxBody').prepend($('effectPanel'));
+    $('photoTools').after($('fxOpen'));
+    landTools.remove(); floaters.forEach(el => stageEl.appendChild(el));
+    if (comparing) comparePhoto(false);
+  }
   layoutStage(true);
 }
 landMq.addEventListener?.('change', () => { applyLand(); renderLandTabs(); });
@@ -127,6 +135,7 @@ function renderLandTabs() {
   }
   if (landTabBar.parentNode !== side) side.prepend(landTabBar);
   const cur = landTab[m];
+  if (cur !== 'efek' && comparing) comparePhoto(false);
   document.body.dataset.ltab = cur;
   landTabBar.querySelectorAll('.land-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === cur)));
 }
@@ -145,16 +154,22 @@ function activeSlot() {
   return mode === 'select' ? firstEmpty() : -1;
 }
 function draw() {
-  const a = activeSlot();
+  const a = activeSlot(), previewOpen = $('fxDialog').open;
   renderFrame(sctx, frame, dispScale * dpr, {
     sources: photos.slice(0, n()).map((p, i) => (i === a ? null : p)),
     live: a >= 0 && video.readyState >= 2 ? { index: a, video: camSource(slotAspect(a)), mirror: facing === 'user' } : null,
-    filter, stickers, texts: currentTexts(),
-    ui: {
+    filter: comparing ? null : filter, stickers, texts: currentTexts(),
+    ui: previewOpen ? null : {
       selected: mode === 'result' ? new Set([...selected].filter(i => i < n())) : null, active: a, dropTarget,
       sticker: mode === 'result' ? selSticker : -1, handleR: handleRadius(),
     },
   });
+  if (previewOpen) {
+    const preview = $('fxPreview');
+    if (preview.width !== canvas.width) preview.width = canvas.width;
+    if (preview.height !== canvas.height) preview.height = canvas.height;
+    preview.getContext('2d').drawImage(canvas, 0, 0);
+  }
 }
 let rafId = 0, lastT = 0;
 function loop(t) {
@@ -659,7 +674,7 @@ $('cancelFrameBtn').onclick = () => {
   b.crops.forEach((crop, i) => { if (crop) photos[i]._crop = crop; });
   stickers = b.stickers.map(s => ({ ...s })); selSticker = -1;
   selected.clear(); mode = 'result';
-  renderTabs(); renderFrameList(); renderFilters(); gifReset();
+  renderTabs(); renderFrameList(); syncEffects(filter); gifReset();
   updateUi(); stickersChanged(); refresh(); scheduleBlob();
   $('changeFrameBtn').focus();
 };
@@ -853,28 +868,24 @@ $('gifDlBtn').onclick = async () => {
   } catch (e) { console.error(e); msg.textContent = 'Gagal membuat animasi. Coba lagi.'; }
 };
 
-// ---------------- Filter ----------------
-function renderFilters() {
-  const box = $('filterChips'); box.innerHTML = '';
-  FILTERS.forEach(f => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'filter-chip'; b.setAttribute('aria-pressed', String(f.id === filter.id));
-    const sw = document.createElement('span'); sw.className = 'swatch'; sw.setAttribute('aria-hidden', 'true');
-    sw.style.filter = f.ops.map(([k, v]) => `${k}(${k === 'hue-rotate' ? v + 'deg' : v})`).join(' ') || 'none';
-    b.append(sw, document.createTextNode(f.name));
-    b.onclick = () => { filter = { ...filter, id: f.id }; filterChanged(); renderFilters(); };
-    box.appendChild(b);
-  });
-  const bi = $('brightIn'); bi.value = String(filter.bright);
-  bi.setAttribute('aria-valuetext', Math.abs(filter.bright - 1) < 0.01 ? 'Normal' : `${Math.round(filter.bright * 100)}%`);
+// ---------------- Efek foto ----------------
+function comparePhoto(before) {
+  comparing = before;
+  $('fxBefore').setAttribute('aria-pressed', String(before));
+  $('fxAfter').setAttribute('aria-pressed', String(!before));
+  draw();
 }
-function filterChanged() { store.set('filter', filter); gifReset(); refresh(); scheduleBlob(); }
-$('brightIn').oninput = e => {
-  filter = { ...filter, bright: +e.target.value };
-  e.target.setAttribute('aria-valuetext', Math.abs(filter.bright - 1) < 0.01 ? 'Normal' : `${Math.round(filter.bright * 100)}%`);
-  filterChanged();
+const syncEffects = setupEffectControls(filter, value => {
+  filter = value;
+  store.set('filter', filter);
+  gifReset(); scheduleBlob(); comparePhoto(false);
+}, comparePhoto);
+$('fxOpen').onclick = () => { $('fxDialog').showModal(); draw(); };
+$('fxDone').onclick = () => $('fxDialog').close();
+$('fxDialog').onclose = () => {
+  $('fxPreview').width = 1;
+  comparePhoto(false);
 };
-$('brightIn').ondblclick = e => { e.target.value = '1'; e.target.oninput(e); };
 
 // ---------------- Stiker & teks ----------------
 function handleRadius() { return 22 / Math.max(0.0001, dispScale); }   // 44px di layar
@@ -931,7 +942,7 @@ function selectSticker(i) {
   stickersChanged();
 }
 document.addEventListener('keydown', e => {
-  if (mode !== 'result' || selSticker < 0 || $('cropDialog').open) return;
+  if (mode !== 'result' || selSticker < 0 || $('cropDialog').open || $('fxDialog').open) return;
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); stickers.splice(selSticker, 1); selectSticker(-1); }
@@ -1083,6 +1094,9 @@ function updateUi() {
   const result = mode === 'result';
   if (fieldsFrame !== frame) renderFrameFields();
   $('photoTools').hidden = shooting;
+  $('fxOpen').disabled = shooting;
+  $('effectPanel').inert = shooting;
+  if (shooting && comparing) comparePhoto(false);
   $('cropBtn').hidden = shooting || !photos.slice(0, n()).some(p => p?._crop);
   const galleryIndex = selectedGallery();
   $('cropLabel').textContent = galleryIndex === undefined ? 'Atur posisi & zoom' : `Atur posisi & zoom foto ${galleryIndex + 1}`;
@@ -1192,7 +1206,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   document.body.classList.toggle('touch-shutter', touchShutter.matches);
   photos = new Array(n()).fill(null);
   updateCountLabel(); updatePoseText();
-  renderFilters(); renderStickerTools();
+  renderStickerTools();
   renderTabs(); renderFrameList(); layoutStage(true); updateUi();
   customFrames = await loadCustomFrames();
   const saved = store.get('frame', null);

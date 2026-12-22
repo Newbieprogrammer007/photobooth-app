@@ -3,6 +3,10 @@
 
 export const FILTERS = [
   { id: 'normal', name: 'Normal', ops: [] },
+  { id: 'korean', name: 'Korean Soft', ops: [['contrast', .9], ['saturate', .9], ['brightness', 1.11]] },
+  { id: 'digicam', name: 'Digicam 2000s', ops: [['contrast', 1.22], ['saturate', 1.27], ['brightness', 1.06]] },
+  { id: 'japanese', name: 'Japanese Film', ops: [['saturate', .78], ['contrast', .91], ['brightness', 1.05], ['hue-rotate', -7]] },
+  { id: 'cinematic', name: 'Cinematic', ops: [['contrast', 1.16], ['saturate', .87], ['brightness', .96]] },
   { id: 'warm', name: 'Hangat', ops: [['sepia', 0.22], ['saturate', 1.25], ['hue-rotate', -6], ['brightness', 1.03]] },
   { id: 'cool', name: 'Dingin', ops: [['saturate', 0.9], ['hue-rotate', 14], ['contrast', 1.05], ['brightness', 1.03]] },
   { id: 'bw', name: 'Hitam putih', ops: [['grayscale', 1], ['contrast', 1.12]] },
@@ -11,11 +15,43 @@ export const FILTERS = [
   { id: 'retro', name: 'Retro', ops: [['sepia', 0.3], ['saturate', 1.5], ['hue-rotate', -15], ['contrast', 1.1], ['brightness', 1.02]] },
 ];
 
-// f = { id, bright } ; gray = bingkai yang memang hitam putih (Film BW)
+export const LAYERS = [
+  { id: 'glow', name: 'Dreamy Glow', initial: 60 },
+  { id: 'grain', name: 'Film Grain', initial: 45 },
+  { id: 'leak', name: 'Light Leak', initial: 65 },
+  { id: 'stamp', name: 'Date Stamp', initial: 100 },
+  { id: 'sparkle', name: 'Sparkle', initial: 80 },
+];
+
+export const ADJUSTMENTS = [
+  { id: 'bright', name: 'Kecerahan', min: .7, max: 1.3, step: .01, initial: 1 },
+  { id: 'contrast', name: 'Kontras', min: 50, max: 150, initial: 100 },
+  { id: 'saturation', name: 'Saturasi', min: 0, max: 200, initial: 100 },
+  { id: 'temperature', name: 'Temperatur', min: -100, max: 100, initial: 0 },
+  { id: 'sharpness', name: 'Ketajaman', min: 0, max: 100, initial: 0 },
+  { id: 'exposure', name: 'Eksposur', min: -1, max: 1, step: .05, initial: 0 },
+];
+
+// Lengkapi juga pengaturan lama yang hanya menyimpan id dan kecerahan.
+export function photoSettings(saved) {
+  const f = { id: FILTERS.find(item => item.id === saved?.id)?.id ?? 'normal' };
+  for (const item of [...ADJUSTMENTS, ...LAYERS, { id: 'intensity', initial: 100 }]) {
+    const v = saved?.[item.id], initial = LAYERS.includes(item) ? 0 : item.initial;
+    f[item.id] = Number.isFinite(v) ? Math.max(item.min ?? 0, Math.min(item.max ?? 100, v)) : initial;
+  }
+  return f;
+}
+
 export function filterOps(f, gray) {
   const def = FILTERS.find(x => x.id === (f && f.id)) || FILTERS[0];
-  const ops = def.ops.slice();
-  const b = f && typeof f.bright === 'number' ? f.bright : 1;
+  const strength = (f?.intensity ?? 100) / 100;
+  const ops = strength ? def.ops.map(([name, value]) => {
+    const neutral = ['sepia', 'grayscale', 'hue-rotate'].includes(name) ? 0 : 1;
+    return [name, neutral + (value - neutral) * strength];
+  }) : [];
+  if (f?.contrast != null && f.contrast !== 100) ops.push(['contrast', f.contrast / 100]);
+  if (f?.saturation != null && f.saturation !== 100) ops.push(['saturate', f.saturation / 100]);
+  const b = (f?.bright ?? 1) * 2 ** (f?.exposure ?? 0);
   if (Math.abs(b - 1) > 0.005) ops.push(['brightness', b]);
   if (gray) ops.push(['grayscale', 1]);   // bingkai hitam putih tetap hitam putih
   return ops;

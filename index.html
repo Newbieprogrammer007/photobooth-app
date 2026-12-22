@@ -116,10 +116,10 @@
       <p class="hint" id="galleryMsg" role="status" hidden></p>
     </div>
 
-    <div class="filter-box" aria-label="Filter foto" role="group">
-      <div id="filterChips" class="filter-chips"></div>
-      <label class="slider slider-inline">Kecerahan <input id="brightIn" type="range" min="0.7" max="1.3" step="0.02" value="1" aria-valuetext="Normal"></label>
-    </div>
+    <button type="button" id="fxOpen" class="btn btn-secondary full" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"><path d="m9 4 2.4 6.6L18 13l-6.6 2.4L9 22l-2.4-6.6L0 13l6.6-2.4Z M19 1l1.3 3.7L24 6l-3.7 1.3L19 11l-1.3-3.7L14 6l3.7-1.3Z"/></svg>
+      Efek foto <span id="fxSummary"></span>
+    </button>
 
     <div class="controls">
       <button id="startBtn" class="btn btn-primary" type="button">Aktifkan kamera</button>
@@ -191,6 +191,35 @@
     </div>
   </section>
 </main>
+
+<dialog id="fxDialog" class="card fx-dialog" aria-label="Efek foto">
+  <div class="fx-preview"><canvas id="fxPreview" aria-label="Pratinjau efek foto"></canvas></div>
+  <div id="fxBody">
+    <section id="effectPanel" class="filter-box" aria-label="Efek foto" data-lt="efek">
+      <div class="fx-heading">
+        <div class="fx-compare" role="group" aria-label="Bandingkan foto">
+          <button type="button" id="fxBefore" aria-pressed="false">Sebelum</button>
+          <button type="button" id="fxAfter" aria-pressed="true">Sesudah</button>
+        </div>
+        <button type="button" id="fxReset">Atur ulang</button>
+      </div>
+      <div id="fxTabs" class="fx-tabs" role="group" aria-label="Jenis efek">
+        <button type="button" data-panel="looks" aria-pressed="true">Filter</button>
+        <button type="button" data-panel="layers" aria-pressed="false">Lapisan</button>
+        <button type="button" data-panel="manual" aria-pressed="false">Manual</button>
+      </div>
+      <div class="fx-scroll">
+        <div id="looks">
+          <div id="strengthRow"></div>
+          <div id="filterChips" class="filter-chips"></div>
+        </div>
+        <div id="layers" hidden><p class="hint">Aktifkan beberapa efek sekaligus, lalu atur intensitasnya.</p></div>
+        <div id="manual" hidden></div>
+      </div>
+    </section>
+    <button type="button" id="fxDone" class="btn btn-primary full">Selesai</button>
+  </div>
+</dialog>
 
 <dialog id="cropDialog" class="card crop-dialog" aria-labelledby="cropTitle" aria-describedby="cropHint">
   <div class="crop-layout">

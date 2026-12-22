@@ -2,6 +2,7 @@
 import { roundRect, tornRect, heart, drawTextLayer } from './draw.js';
 import { filterOps, cssFilter, applyMatrix, canvasFilterSupported } from './filters.js';
 import { drawStickers, drawStickerUi } from './stickers.js';
+import { paintEffects } from './effects.js';
 
 const DEG = Math.PI / 180;
 
@@ -66,7 +67,15 @@ const tmpCanvas = document.createElement('canvas');
 const coverCanvas = document.createElement('canvas');
 
 // Foto/kamera digambar "cover" ke kanvas sementara seukuran slot (piksel layar), lalu difilter.
-function filteredCover(src, tw, th, mirror, ops, crop) {
+const previewCache = new WeakMap();
+function filteredCover(src, tw, th, mirror, crop, opts, frame, index) {
+  const filter = opts.filter;
+  // Saat kamera aktif, foto yang sudah jadi tidak perlu diproses lagi di setiap gambar video.
+  const cacheable = src._id && opts.live && filter;
+  const cached = cacheable && previewCache.get(src);
+  if (cached && cached.filter === filter && cached.crop === crop && cached.index === index &&
+      cached.gray === frame.grayscale && cached.canvas.width === tw && cached.canvas.height === th) return cached.canvas;
+  const ops = filterOps(filter, frame.grayscale);
   if (coverCanvas.width !== tw || coverCanvas.height !== th) { coverCanvas.width = tw; coverCanvas.height = th; }
   const t = coverCanvas.getContext('2d', { willReadFrequently: !canvasFilterSupported() });
   t.setTransform(1, 0, 0, 1, 0, 0); t.clearRect(0, 0, tw, th);
@@ -75,6 +84,13 @@ function filteredCover(src, tw, th, mirror, ops, crop) {
   drawCover(t, src, 0, 0, tw, th, mirror, crop);
   if (native) t.filter = 'none';
   else if (ops.length) t.putImageData(applyMatrix(t.getImageData(0, 0, tw, th), ops), 0, 0);
+  paintEffects(t, filter, index, frame.grayscale);
+  if (cacheable) {
+    const canvas = document.createElement('canvas');
+    canvas.width = tw; canvas.height = th;
+    canvas.getContext('2d').drawImage(coverCanvas, 0, 0);
+    previewCache.set(src, { canvas, filter, crop, index, gray: frame.grayscale });
+  }
   return coverCanvas;
 }
 
@@ -82,7 +98,6 @@ function drawSlotContent(ctx, frame, s, i, opts, scale) {
   const live = opts.live && opts.live.index === i ? opts.live : null;
   const src = live ? live.video : (opts.sources ? opts.sources[i] : null);
   const crop = opts.crop ?? src?._crop;
-  const ops = filterOps(opts.filter, frame.grayscale);
   if (s.type === 'mask') {
     if (!src) return placeholder(ctx, frame, s, i, opts);
     // gambar foto ke kanvas sementara lalu potong dengan masker
@@ -90,7 +105,7 @@ function drawSlotContent(ctx, frame, s, i, opts, scale) {
     if (tmpCanvas.width !== tw || tmpCanvas.height !== th) { tmpCanvas.width = tw; tmpCanvas.height = th; }
     const t = tmpCanvas.getContext('2d');
     t.setTransform(1, 0, 0, 1, 0, 0); t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, tw, th);
-    t.drawImage(filteredCover(src, tw, th, live && live.mirror, ops, crop), 0, 0);
+    t.drawImage(filteredCover(src, tw, th, live && live.mirror, crop, opts, frame, i), 0, 0);
     t.globalCompositeOperation = 'destination-in';
     t.drawImage(s.mask, 0, 0, tw, th);
     t.globalCompositeOperation = 'source-over';
@@ -107,7 +122,7 @@ function drawSlotContent(ctx, frame, s, i, opts, scale) {
     if (src) {
       const bw = s.w + g * 2, bh = s.h + g * 2;
       const tw = Math.max(1, Math.round(bw * scale)), th = Math.max(1, Math.round(bh * scale));
-      ctx.drawImage(filteredCover(src, tw, th, live && live.mirror, ops, crop), s.x - g, s.y - g, bw, bh);
+      ctx.drawImage(filteredCover(src, tw, th, live && live.mirror, crop, opts, frame, i), s.x - g, s.y - g, bw, bh);
     } else placeholderFill(ctx, frame, s, i, opts);
     ctx.restore();
     if (s.stroke) { ctx.strokeStyle = s.stroke; ctx.lineWidth = s.strokeW || 6; roundRect(ctx, s.x, s.y, s.w, s.h, s.r ?? 0); ctx.stroke(); }
