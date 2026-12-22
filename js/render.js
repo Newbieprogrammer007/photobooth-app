@@ -84,7 +84,7 @@ function filteredCover(src, tw, th, mirror, crop, opts, frame, index) {
   drawCover(t, src, 0, 0, tw, th, mirror, crop);
   if (native) t.filter = 'none';
   else if (ops.length) t.putImageData(applyMatrix(t.getImageData(0, 0, tw, th), ops), 0, 0);
-  paintEffects(t, filter, index, frame.grayscale);
+  paintEffects(t, filter, index, frame.grayscale, src._capturedAt);
   if (cacheable) {
     const canvas = document.createElement('canvas');
     canvas.width = tw; canvas.height = th;

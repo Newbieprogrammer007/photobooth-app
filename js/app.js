@@ -353,6 +353,7 @@ function capture() {
   if (facing === 'user') { t.translate(w, 0); t.scale(-1, 1); }
   t.drawImage(src, 0, 0, w, h);
   c._id = ++captureCount;
+  c._capturedAt = Date.now();
   return c;
 }
 // Gambar kecil untuk animasi boomerang (sisi panjang 480px), dicerminkan sama seperti foto.
@@ -365,6 +366,7 @@ function captureSmall() {
   const t = c.getContext('2d');
   if (facing === 'user') { t.translate(w, 0); t.scale(-1, 1); }
   t.drawImage(src, 0, 0, w, h);
+  c._capturedAt = Date.now();
   return c;
 }
 // Rekam terus selama hitung mundur; yang dipakai ~1 detik terakhir sebelum jepret.
@@ -445,6 +447,7 @@ galleryInput.onchange = async () => {
         const photo = await fileToWorkCanvas(file);
         if (!photo.width || !photo.height) throw new Error('Ukuran foto tidak valid');
         photo._id = ++captureCount;
+        photo._capturedAt = Date.now();
         photo._crop = defaultCrop;
         photos[targets[added] ?? photos.length] = photo;
         added++;

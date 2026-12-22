@@ -97,13 +97,49 @@ function stamp(ctx, w, h, amount, gray) {
   ctx.restore();
 }
 
-export function paintEffects(ctx, f, index, gray) {
+function surveillance(ctx, w, h, amount, index, capturedAt) {
+  const time = new Date(capturedAt ?? Date.now());
+  const pad = v => String(v).padStart(2, '0');
+  const date = [time.getFullYear(), pad(time.getMonth() + 1), pad(time.getDate())].join('-');
+  const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(pad).join(':');
+  ctx.save();
+  const pitch = Math.max(3, Math.round(h / 110));
+  ctx.globalAlpha = .23 * amount;
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  for (let y = 0; y < h; y += pitch) ctx.rect(0, y, w, Math.round(pitch / 3));
+  ctx.fill();
+
+  // Waktu di atas agar tidak bertumpuk dengan lapisan Date Stamp di bawah.
+  const size = Math.min(w * .049, h * .085);
+  ctx.font = 'bold ' + size + 'px "Courier New", monospace';
+  ctx.textBaseline = 'top';
+  ctx.globalAlpha = amount;
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = 'rgba(0,0,0,.8)';
+  ctx.lineWidth = size * .18;
+  ctx.lineJoin = 'round';
+  function label(text, align, x) {
+    ctx.textAlign = align;
+    ctx.strokeText(text, x, h * .065);
+    ctx.fillText(text, x, h * .065);
+  }
+  label('CAM ' + pad(index + 1), 'left', w * .05);
+  label(date + ' ' + clock, 'right', w * .95);
+  ctx.restore();
+}
+
+export function paintEffects(ctx, f, index, gray, capturedAt) {
   if (!f) return;
   const { width: w, height: h } = ctx.canvas;
   const strength = (f.intensity ?? 100) / 100;
   const digicam = f.id === 'digicam' ? strength : 0;
   const japanese = f.id === 'japanese' ? strength : 0;
   const korean = f.id === 'korean' ? strength : 0;
+  const disposable = f.id === 'disposable' ? strength : 0;
+  const y2k = f.id === 'y2k' ? strength : 0;
+  const moody = f.id === 'moody' ? strength : 0;
+  const cctv = f.id === 'cctv' ? strength : 0;
   function tint(mode, color, alpha) {
     ctx.save();
     ctx.globalCompositeOperation = mode; ctx.globalAlpha = alpha;
@@ -117,6 +153,22 @@ export function paintEffects(ctx, f, index, gray) {
       tint('multiply', '#fff2d6', .44 * japanese);
     }
     if (digicam) tint('soft-light', '#a6cbff', .45 * digicam);
+    if (disposable) {
+      tint('screen', '#175e49', .24 * disposable);
+      tint('multiply', '#fff0c7', .55 * disposable);
+    }
+    if (y2k) {
+      const neon = ctx.createLinearGradient(0, 0, w, h);
+      neon.addColorStop(0, '#00eaff');
+      neon.addColorStop(.48, '#9471ff');
+      neon.addColorStop(1, '#ff44b9');
+      tint('screen', neon, .32 * y2k);
+      tint('soft-light', '#f09bff', .38 * y2k);
+    }
+    if (moody) {
+      tint('screen', '#153454', .31 * moody);
+      tint('multiply', '#cadee8', .62 * moody);
+    }
     if (f.id === 'cinematic' && strength) {
       tint('screen', '#006d7b', .38 * strength);
       tint('multiply', '#ffcc9c', .52 * strength);
@@ -129,8 +181,17 @@ export function paintEffects(ctx, f, index, gray) {
     edge.addColorStop(0, '#fff'); edge.addColorStop(.5, '#ffffff00'); edge.addColorStop(1, '#000');
     tint('overlay', edge, .48 * digicam);
   }
+  if (disposable || moody) {
+    // Kilat di tengah untuk kamera sekali pakai, sudut gelap untuk kedua filter.
+    const edge = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w, h) / 2);
+    edge.addColorStop(0, disposable ? (gray ? '#ffffff55' : '#fff1be55') : '#0000');
+    edge.addColorStop(.48, '#0000');
+    edge.addColorStop(1, '#000a');
+    tint('source-over', edge, disposable || moody);
+  }
   if (f.sharpness) sharpen(ctx, w, h, f.sharpness / 100);
-  const glow = korean * .16 + (1 - korean * .16) * (f.glow || 0) / 100;
+  const baseGlow = korean * .16 + y2k * .24;
+  const glow = baseGlow + (1 - baseGlow) * (f.glow || 0) / 100;
   if (glow) bloom(ctx, w, h, glow);
   if (f.leak) {
     const leak = ctx.createRadialGradient(0, h * .78, 0, 0, h * .78, w * .78);
@@ -140,9 +201,10 @@ export function paintEffects(ctx, f, index, gray) {
     leak.addColorStop(1, '#0000');
     tint('screen', leak, f.leak / 100);
   }
-  const baseGrain = japanese * .18 + digicam * .28;
+  const baseGrain = japanese * .18 + digicam * .28 + disposable * .54 + cctv * .24;
   const grain = baseGrain + (1 - baseGrain) * (f.grain || 0) / 100;
   if (grain) filmGrain(ctx, w, h, grain);
+  if (cctv) surveillance(ctx, w, h, cctv, index, capturedAt);
   if (f.sparkle) sparkles(ctx, w, h, f.sparkle / 100, index, gray);
   if (f.stamp) stamp(ctx, w, h, f.stamp / 100, gray);
 }

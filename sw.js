@@ -2,7 +2,7 @@
 // - File aplikasi (HTML/JS/CSS): ambil dari jaringan dulu supaya pembaruan langsung terlihat; kalau offline pakai cache.
 // - Aset CDN (gifenc, MediaPipe, model): pakai cache lalu perbarui di belakang (stale-while-revalidate).
 // Naikkan VERSION setiap kali daftar file berubah.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL = `pb-shell-${VERSION}`;
 const CDN = `pb-cdn-${VERSION}`;
 const SHELL_FILES = [
