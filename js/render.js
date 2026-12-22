@@ -106,7 +106,7 @@ function drawSlotContent(ctx, frame, s, i, opts, scale, repeatX) {
   const src = live ? live.video : (opts.sources ? opts.sources[i] : null);
   const crop = opts.crop ?? src?._crop;
   if (s.type === 'mask') {
-    if (!src) return placeholder(ctx, frame, s, i, opts);
+    if (!src) return withSlotTransform(ctx, s, () => placeholder(ctx, frame, s, i, opts));
     // gambar foto ke kanvas sementara lalu potong dengan masker
     const tw = Math.max(1, Math.round(s.w * scale)), th = Math.max(1, Math.round(s.h * scale));
     if (tmpCanvas.width !== tw || tmpCanvas.height !== th) { tmpCanvas.width = tw; tmpCanvas.height = th; }
@@ -116,7 +116,7 @@ function drawSlotContent(ctx, frame, s, i, opts, scale, repeatX) {
     t.globalCompositeOperation = 'destination-in';
     t.drawImage(s.mask, 0, 0, tw, th);
     t.globalCompositeOperation = 'source-over';
-    ctx.drawImage(tmpCanvas, s.x, s.y, s.w, s.h);
+    withSlotTransform(ctx, s, () => ctx.drawImage(tmpCanvas, s.x, s.y, s.w, s.h));
     return;
   }
   let image;
@@ -256,20 +256,16 @@ export function hitSlot(frame, px, py) {
   if (frame.repeatX && px >= frame.repeatX) px -= frame.repeatX;
   for (let i = frame.slots.length - 1; i >= 0; i--) {
     const s = frame.slots[i];
-    if (s.type === 'mask') {
-      if (px < s.x || py < s.y || px > s.x + s.w || py > s.y + s.h) continue;
-      const mx = Math.floor(((px - s.x) / s.w) * s.mask.width), my = Math.floor(((py - s.y) / s.h) * s.mask.height);
-      const a = maskAlpha(s, mx, my);
-      if (a > 100) return i;
-      continue;
-    }
     let x = px, y = py;
     if (s.rot) {
       const cx = s.x + s.w / 2, cy = s.y + s.h / 2, a = -s.rot * DEG;
       const dx = px - cx, dy = py - cy;
       x = cx + dx * Math.cos(a) - dy * Math.sin(a); y = cy + dx * Math.sin(a) + dy * Math.cos(a);
     }
-    if (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) return i;
+    if (x < s.x || y < s.y || x >= s.x + s.w || y >= s.y + s.h) continue;
+    if (s.type !== 'mask') return i;
+    const mx = Math.floor(((x - s.x) / s.w) * s.mask.width), my = Math.floor(((y - s.y) / s.h) * s.mask.height);
+    if (maskAlpha(s, mx, my) > 100) return i;
   }
   return -1;
 }

@@ -371,6 +371,18 @@ body:has(#fxDialog[open]){overflow:hidden}
   display:flex;justify-content:center;
 }
 .editor-canvas-wrap canvas{max-width:100%;max-height:62vh;max-height:62svh;touch-action:none;display:block}
+.slot-panel{margin-top:12px;padding:10px;border:2px solid #fdba74;border-radius:16px;background:#fff7ed;font-size:.92rem}
+.slot-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.slot-panel .btn-small{padding:6px 10px;font-size:.9rem}
+#edCopy{flex:none}
+#edCopy svg{vertical-align:middle;margin-right:3px}
+#edModes .fx-tabs{margin:12px 0 8px;background:#fff}
+#edModes .fx-tabs button{white-space:normal;line-height:1.25;min-height:44px}
+#edPasteTools p{margin:0 0 10px;color:var(--color-muted-fg)}
+#edPasteTools .btn{flex:1}
+.editor:has(#edOptions[hidden]) canvas{cursor:crosshair}
+#edOptions[hidden]+.editor-foot{display:none}
+.editor:has(#edOptions[hidden]) #editorStatus{min-height:3em}
 .editor-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .editor-tools .btn[aria-pressed="true"]{background:var(--color-accent);color:#fff;border-color:#1e3a8a;box-shadow:0 3px 0 #1e3a8a}
 .ed-check{display:flex;align-items:center;gap:10px;min-height:44px;margin-top:10px;font-weight:700;font-size:.92rem;cursor:pointer}

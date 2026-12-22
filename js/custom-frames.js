@@ -222,6 +222,47 @@ function modeColor(d, idxs) {
   return best ? [best[0] / best[3], best[1] / best[3], best[2] / best[3]] : null;
 }
 
+// Pada kisi foto dengan garis pemisah penuh, pakaian gelap bisa menyatu
+// dengan bingkai. Gunakan batas baris/kolom bila ukurannya konsisten.
+function photoGrid(d, w, h, k, color) {
+  const rows = new Uint32Array(h), cols = new Uint32Array(w);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = (y * w + x) * 4;
+    if (Math.max(Math.abs(d[p] - color[0]), Math.abs(d[p+1] - color[1]), Math.abs(d[p+2] - color[2])) < 18) {
+      rows[y]++; cols[x]++;
+    }
+  }
+  function spans(counts, length) {
+    const line = i => counts[i] >= length * .985;
+    if (!line(0) || !line(counts.length - 1)) return [];
+    const cells = [];
+    for (let i = 0; i < counts.length;) {
+      if (line(i)) { i++; continue; }
+      const start = i;
+      while (!line(i)) i++;
+      const size = i - start;
+      if (size < counts.length * .12 || (cells.length && Math.abs(size - cells[0][1]) > size * .05)) return [];
+      cells.push([start, size]);
+    }
+    return cells;
+  }
+  const xs = spans(cols, h), ys = spans(rows, w);
+  if (xs.length < 2 || ys.length < 2 || xs.length * ys.length > 12) return null;
+  const slots = [];
+  for (const [y, height] of ys) for (const [x, width] of xs) {
+    // Biarkan deteksi biasa menangani kotak polos dan dekorasinya.
+    const samples = [];
+    for (let i = 1; i < 16; i++) for (let j = 1; j < 16; j++)
+      samples.push((y + Math.floor(i * height / 16)) * w + x + Math.floor(j * width / 16));
+    const base = modeColor(d, samples);
+    if (samples.filter(i => dist2([d[i*4], d[i*4+1], d[i*4+2]], base) > 30 ** 2).length < samples.length * .2) return null;
+    const slot = { type: 'rect', x: x / k, y: y / k, w: width / k, h: height / k, rot: 0, kind: 'photo', color };
+    slot.region = rectRegion(slot);
+    slots.push(slot);
+  }
+  return slots;
+}
+
 export function detectWindows(work) {
   const k = Math.min(1, WIN_SIDE / Math.max(work.width, work.height));
   const w = Math.max(1, Math.round(work.width * k)), h = Math.max(1, Math.round(work.height * k)), N = w * h;
@@ -236,6 +277,8 @@ export function detectWindows(work) {
   for (let x = 0; x < w; x++) border.push(x, (h - 1) * w + x);
   for (let y = 1; y < h - 1; y++) border.push(y * w, y * w + w - 1);
   const page = modeColor(d, border);
+  const grid = photoGrid(d, w, h, k, page);
+  if (grid) return grid;
   const P = new Uint8Array(N), q = [];
   for (const i of border) if (!P[i] && dist2(px(i), page) <= 24 * 24) { P[i] = 1; q.push(i); }
   while (q.length) {
@@ -324,7 +367,8 @@ export function rectRegion(s) {
   const k = Math.min(1, 800 / Math.max(bw, bh));
   const m = canvasOf(Math.max(1, Math.round(bw * k)), Math.max(1, Math.round(bh * k))), t = m.getContext('2d');
   t.setTransform(k, 0, 0, k, 0, 0); t.translate(bw / 2, bh / 2); t.rotate(a);
-  t.fillStyle = '#000'; t.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+  if (s.mask) t.drawImage(s.mask, -s.w / 2, -s.h / 2, s.w, s.h);
+  else t.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
   return { canvas: m, x, y, w: bw, h: bh };
 }
 
@@ -380,7 +424,7 @@ export async function prepareHoles(work, slots, segmenter, cache) {
       od.data[i * 4 + 3] = Math.round(a * 255);
     }
     ot.putImageData(od, 0, 0);
-    if (s.region === r && !s.moved) s.hole = { canvas: out, x: x0, y: y0, w: cw, h: ch };   // slot tidak digeser selama dihitung
+    if (s.kind === 'photo' && s.region === r && !s.moved) s.hole = { canvas: out, x: x0, y: y0, w: cw, h: ch };
   }
 }
 
@@ -534,7 +578,7 @@ export function buildOverlay(work, slots) {
   const c = canvasOf(W, H); const t = c.getContext('2d'); t.drawImage(work, 0, 0);
   const id = t.getImageData(0, 0, W, H), d = id.data;
   for (const s of slots) {
-    if (s.kind === 'alpha') continue;
+    if (s.kind === 'alpha' || s.kind === 'full') continue;
     if (s.kind === 'photo') {
       if (!s.hole) continue;
       const hd = s.hole.canvas.getContext('2d').getImageData(0, 0, s.hole.w, s.hole.h).data;
@@ -586,6 +630,17 @@ export function buildOverlay(work, slots) {
     }
   }
   t.putImageData(id, 0, 0);
+  // Mode penuh mengikuti bentuk dan rotasi slot, apa pun warna foto aslinya.
+  t.globalCompositeOperation = 'destination-out';
+  for (const s of slots) if (s.kind === 'full') {
+    t.save();
+    t.translate(s.x + s.w / 2, s.y + s.h / 2);
+    t.rotate((s.rot || 0) * Math.PI / 180);
+    if (s.mask) t.drawImage(s.mask, -s.w / 2, -s.h / 2, s.w, s.h);
+    else t.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+    t.restore();
+  }
+  t.globalCompositeOperation = 'source-over';
   return c;
 }
 

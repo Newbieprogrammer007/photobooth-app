@@ -12,6 +12,9 @@ export function openEditor(work, defaultName) {
     const status = $('editorStatus'), tapBtn = $('edTapBtn'), addBtn = $('edAddBtn'), delBtn = $('edDelBtn');
     const detBtn = $('edDetectBtn'), tolIn = $('edTol'), rotIn = $('edRot'), nameIn = $('edName');
     const keepBtn = $('edKeepBtn'), undoBtn = $('edUndoBtn'), keepClearBtn = $('edKeepClearBtn');
+    const copyBtn = $('edCopy'), pasteUndo = $('edPasteUndo'), pasteDone = $('edPasteDone');
+    const fullBtn = $('edFull'), peopleBtn = $('edPeople'), allBtn = $('edApplyAll');
+    let paste = null, closed = false, saving = false;
     // Objek yang tetap di depan foto: dipilih sendiri dengan mengetuk (bukan ditebak). Satu lapisan seukuran gambar.
     const WW = work.width, WH = work.height;
     let keepMask = new Uint8Array(WW * WH), undoStack = [], workPx = null;
@@ -31,12 +34,12 @@ export function openEditor(work, defaultName) {
     // Template berisi foto contoh: pisahkan latar foto dari orangnya (bisa beberapa detik).
     // Dijalankan berurutan; hasil model disimpan di bgCache untuk slot yang nanti digeser.
     function runHoles() {
-      if (!slots.some(s => s.kind === 'photo' && !s.hole)) return;
+      if (!slots.some(s => s.kind === 'photo' && !s.hole && s.region && !s.moved)) return;
       const list = slots; holesBusy = true; holesJobs++;
       holesReady = holesReady
-        .then(() => prepareHoles(work, list, backgroundProbability, bgCache))
+        .then(() => !closed && list === slots && prepareHoles(work, list.slice(), backgroundProbability, bgCache))
         .catch(e => console.info('Latar foto gagal dipisahkan', e))
-        .then(() => { if (--holesJobs === 0) holesBusy = false; if (list === slots) { schedulePreview(); setStatus(); } });
+        .then(() => { if (--holesJobs === 0) holesBusy = false; if (!closed && !holesBusy) { schedulePreview(); setStatus(); } });
     }
     nameIn.value = defaultName;
     $('edFixedBackground').checked = false;
@@ -47,8 +50,13 @@ export function openEditor(work, defaultName) {
 
     function setStatus(extra) {
       const n = slots.length; $('edClearBtn').disabled = !n;
+      if (paste) {
+        pasteUndo.disabled = n === paste.start;
+        status.textContent = `${n} slot · ${n - paste.start} ditempel` + (extra ? ' · ' + extra : '');
+        return;
+      }
       status.textContent = n
-        ? `${n} slot ditemukan.${holesBusy ? ' Memisahkan latar foto dari orangnya…' : ''}${extra ? ' ' + extra : ''}`
+        ? `${n} slot ditemukan.${holesBusy && slots.some(s => s.kind === 'photo' && !s.hole) ? ' Memisahkan latar foto dari orangnya…' : ''}${extra ? ' ' + extra : ''}`
         : 'Belum ada slot yang terdeteksi. Tekan "Tambah slot" untuk menaruh kotak foto, lalu geser dan ubah ukurannya. Bisa juga "Ketuk area foto" lalu ketuk bagian polos.';
     }
     function setMode(m) {
@@ -63,10 +71,62 @@ export function openEditor(work, defaultName) {
     function select(i) {
       sel = i; delBtn.disabled = sel < 0;
       const s = slots[sel];
-      const rotatable = s && (s.type === 'rect' || s.type === 'quad');
-      rotIn.disabled = !rotatable;
-      rotIn.value = rotatable ? Math.round(s.rot || 0) : 0;
+      copyBtn.disabled = !s;
+      $('edSelected').textContent = s ? 'Slot ' + (i + 1) : 'Pilih slot pada gambar';
+      $('edModes').hidden = !s;
+      fullBtn.setAttribute('aria-pressed', String(s?.kind === 'full'));
+      peopleBtn.setAttribute('aria-pressed', String(s?.kind === 'photo'));
+      allBtn.disabled = slots.length < 2 || !['full', 'photo'].includes(s?.kind);
+      allBtn.textContent = 'Terapkan ke semua slot (' + slots.length + ')';
+      rotIn.disabled = !s;
+      rotIn.value = Math.round(s?.rot || 0);
       draw();
+    }
+    function setFill(kind, targets) {
+      if (mode !== 'select') setMode(mode);
+      lastTap = -1;
+      for (const s of targets) {
+        if (s.kind === kind) continue;
+        s.kind = kind;
+        delete s.region; delete s.hole; delete s.moved;
+        if (kind === 'photo') s.region = photoRegion(s);
+      }
+      runHoles(); schedulePreview(); select(sel);
+      setStatus(targets.length > 1 ? 'Mode diterapkan ke semua slot.' : '');
+    }
+    function photoRegion(s) {
+      return rectRegion(s.type === 'quad' ? quadToMask(s) : s);
+    }
+    function startPaste() {
+      const s = slots[sel];
+      if (!s || drag) return;
+      // Salin geometri saja. Lubang orang dihitung dari piksel di tujuan.
+      const { type, w, h, rot, mask } = s;
+      const shape = { type, w, h, rot, mask, kind: s.kind === 'photo' ? 'photo' : 'full' };
+      if (s.pts) shape.pts = s.pts.map(([x, y]) => [x - s.x, y - s.y]);
+      paste = { shape, start: slots.length, source: sel };
+      lastTap = -1;
+      $('edOptions').hidden = true; $('edPasteTools').hidden = false;
+      setMode('paste'); select(-1);
+      cv.scrollIntoView({ block: 'nearest' });
+      pasteDone.focus({ preventScroll: true });
+    }
+    function pasteAt(p) {
+      if (hit(p) >= 0) { setStatus('Slot sudah ada di sini.'); return; }
+      const s = { ...paste.shape };
+      s.x = p.x - s.w / 2; s.y = p.y - s.h / 2;
+      if (s.pts) s.pts = s.pts.map(([x, y]) => [x + s.x, y + s.y]);
+      if (s.kind === 'photo') s.region = photoRegion(s);
+      slots.push(s); runHoles(); schedulePreview(); setStatus(); draw();
+    }
+    function undoPaste() {
+      if (!paste || slots.length === paste.start) return;
+      slots.pop(); schedulePreview(); setStatus(); draw();
+    }
+    function finishPaste() {
+      const i = slots.length > paste.start ? slots.length - 1 : paste.source;
+      paste = null; $('edOptions').hidden = false; $('edPasteTools').hidden = true;
+      setMode('select'); select(i); copyBtn.focus({ preventScroll: true });
     }
     function draw() {
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
@@ -79,22 +139,22 @@ export function openEditor(work, defaultName) {
       const lw = 3 / dispScale;
       slots.forEach((s, i) => {
         const on = i === sel, col = on ? '#F97316' : '#2563EB';
-        if (s.type === 'mask') {
-          ctx.save(); ctx.globalAlpha = 0.45; ctx.drawImage(tint(s.mask, col), s.x, s.y, s.w, s.h); ctx.restore();
-          ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash([lw * 3, lw * 2]); ctx.strokeRect(s.x, s.y, s.w, s.h); ctx.setLineDash([]);
-        } else if (s.type === 'quad') {
+        if (s.kind === 'photo' && s.hole) {
+          ctx.save(); ctx.globalAlpha = 0.5; ctx.drawImage(tint(s.hole.canvas, col), s.hole.x, s.hole.y, s.hole.w, s.hole.h); ctx.restore();
+        }
+        if (s.type === 'quad') {
           ctx.beginPath(); s.pts.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
           if (!preview || drag) { ctx.fillStyle = on ? 'rgba(249,115,22,.28)' : 'rgba(37,99,235,.28)'; ctx.fill(); }
           ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke();
           if (on) for (const [x, y] of s.pts) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, Math.max(18 / dispScale, scr(12)), 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 / dispScale; ctx.stroke(); }
-        } else if (s.kind === 'photo' && s.hole) {
-          // hanya latar foto yang disorot; orang di template tetap terlihat
-          ctx.save(); ctx.globalAlpha = 0.5; ctx.drawImage(tint(s.hole.canvas, col), s.hole.x, s.hole.y, s.hole.w, s.hole.h); ctx.restore();
-          ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.strokeRect(s.x, s.y, s.w, s.h);
         } else {
           ctx.save(); const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
           ctx.translate(cx, cy); ctx.rotate((s.rot || 0) * DEG);
-          ctx.fillStyle = on ? 'rgba(249,115,22,.28)' : 'rgba(37,99,235,.28)'; ctx.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+          if (s.mask && !s.hole) {
+            ctx.save(); ctx.globalAlpha = .45; ctx.drawImage(tint(s.mask, col), -s.w / 2, -s.h / 2, s.w, s.h); ctx.restore();
+          } else if (!s.hole) {
+            ctx.fillStyle = on ? 'rgba(249,115,22,.28)' : 'rgba(37,99,235,.28)'; ctx.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+          }
           ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.strokeRect(-s.w / 2, -s.h / 2, s.w, s.h);
           if (on) for (const [sx, sy] of CORNERS) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx * s.w / 2, sy * s.h / 2, Math.max(18 / dispScale, scr(12)), 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 / dispScale; ctx.stroke(); }
           ctx.restore();
@@ -106,7 +166,7 @@ export function openEditor(work, defaultName) {
       });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
-    const tints = new Map();
+    const tints = new WeakMap();
     function tint(m, col) {
       const key = col; let mm = tints.get(m); if (!mm) { mm = {}; tints.set(m, mm); }
       if (mm[key]) return mm[key];
@@ -126,8 +186,9 @@ export function openEditor(work, defaultName) {
         const s = slots[i];
         if (s.type === 'quad') { if (inPoly(s.pts, p.x, p.y)) return i; continue; }
         if (s.type === 'mask') {
-          if (p.x < s.x || p.y < s.y || p.x > s.x + s.w || p.y > s.y + s.h) continue;
-          const mx = Math.floor(((p.x - s.x) / s.w) * s.mask.width), my = Math.floor(((p.y - s.y) / s.h) * s.mask.height);
+          const l = local(s, p);
+          if (Math.abs(l.x) >= s.w / 2 || Math.abs(l.y) >= s.h / 2) continue;
+          const mx = Math.floor((l.x / s.w + .5) * s.mask.width), my = Math.floor((l.y / s.h + .5) * s.mask.height);
           if (s.mask.getContext('2d').getImageData(mx, my, 1, 1).data[3] > 0) return i;
         } else {
           const l = local(s, p); if (Math.abs(l.x) <= s.w / 2 && Math.abs(l.y) <= s.h / 2) return i;
@@ -145,8 +206,10 @@ export function openEditor(work, defaultName) {
     }
 
     function onDown(e) {
+      if (!e.isPrimary || e.button !== 0 || saving) return;
       cv.setPointerCapture(e.pointerId);
       const p = toImg(e);
+      if (paste) { pasteAt(p); return; }
       if (mode === 'tap') {
         const ax = Math.min(an.w - 1, Math.max(0, Math.round(p.x * an.k))), ay = Math.min(an.h - 1, Math.max(0, Math.round(p.y * an.k)));
         const s = slotFromTap(an, ax, ay, +tolIn.value);
@@ -161,7 +224,7 @@ export function openEditor(work, defaultName) {
         const k = s.pts.findIndex(([x, y]) => Math.hypot(p.x - x, p.y - y) < hr);
         if (k >= 0) { drag = { kind: 'corner', s, k }; return; }
       }
-      if (s && s.type === 'rect') {
+      if (s && s.type !== 'quad') {
         const l = local(s, p), hr = Math.max(28 / dispScale, scr(24)); // area sentuh min. ~48px di layar
         for (const [sx, sy] of CORNERS) if (Math.hypot(l.x - sx * s.w / 2, l.y - sy * s.h / 2) < hr) {
           // sudut seberang tetap diam
@@ -172,7 +235,7 @@ export function openEditor(work, defaultName) {
       }
       const i = hit(p);
       select(i);
-      if (i >= 0) drag = { kind: 'move', s: slots[i], last: p, start: p };
+      if (i >= 0) drag = { kind: 'move', s: slots[i], last: p };
     }
     function onMove(e) {
       if (!drag) return;
@@ -182,10 +245,15 @@ export function openEditor(work, defaultName) {
         // hanya satu titik yang pindah (seperti crop di aplikasi scan); tolak bentuk yang tepinya bersilangan
         const pts = drag.s.pts.map(q => q.slice());
         pts[drag.k] = [Math.min(work.width, Math.max(0, p.x)), Math.min(work.height, Math.max(0, p.y))];
-        if (validQuad(pts)) { drag.s.pts = pts; syncBox(drag.s); draw(); }
+        if (validQuad(pts)) { unPhoto(drag.s); drag.s.pts = pts; syncBox(drag.s); draw(); }
       }
-      else if (drag.kind === 'move' && drag.s.type === 'quad') { const dx = p.x - drag.last.x, dy = p.y - drag.last.y; drag.s.pts.forEach(q => { q[0] += dx; q[1] += dy; }); syncBox(drag.s); drag.last = p; draw(); }
-      else if (drag.kind === 'move') { if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > 4 / dispScale) unPhoto(drag.s); drag.s.x += p.x - drag.last.x; drag.s.y += p.y - drag.last.y; drag.last = p; draw(); }
+      else if (drag.kind === 'move') {
+        const s = drag.s, dx = p.x - drag.last.x, dy = p.y - drag.last.y;
+        if (!dx && !dy) return;
+        unPhoto(s);
+        if (s.pts) s.pts.forEach(q => { q[0] += dx; q[1] += dy; });
+        s.x += dx; s.y += dy; drag.last = p; draw();
+      }
       else if (drag.kind === 'resize') {
         const { s, sx, sy, ax, ay } = drag, a = (s.rot || 0) * DEG, ca = Math.cos(a), sa = Math.sin(a);
         // jarak penunjuk dari sudut seberang, dalam arah kotak (yang mungkin diputar)
@@ -204,7 +272,7 @@ export function openEditor(work, defaultName) {
           select(slots.length - 1); setMode('add');
         } else draw();
       }
-      if (drag && (drag.kind === 'move' || drag.kind === 'resize')) rehole(drag.s);
+      if (drag?.s) rehole(drag.s);
       const moved = !!drag; drag = null; if (moved) schedulePreview(); else draw();
     }
     function onTol() {
@@ -218,20 +286,27 @@ export function openEditor(work, defaultName) {
     function unPhoto(s) { if (s.kind === 'photo') { delete s.hole; s.moved = true; } }
     function rehole(s) {
       if (s.kind !== 'photo' || !s.moved) return;
-      s.moved = false; delete s.hole; s.region = rectRegion(s); runHoles(); setStatus();
+      s.moved = false; delete s.hole; s.region = photoRegion(s); runHoles(); setStatus();
     }
     let rotTimer = 0;
+    function finishRotation() {
+      clearTimeout(rotTimer);
+      slots.forEach(rehole);
+    }
     function onRot() {
       const s = slots[sel]; if (!s) return;
+      const degrees = +rotIn.value;
+      if (s.mask && s.kind !== 'photo' && s.kind !== 'full') setFill('full', [s]);
+      unPhoto(s);
       if (s.type === 'quad') {
-        const a = (+rotIn.value - (s.rot || 0)) * DEG, c = Math.cos(a), sn = Math.sin(a);
+        const a = (degrees - (s.rot || 0)) * DEG, c = Math.cos(a), sn = Math.sin(a);
         const cx = s.pts.reduce((t, q) => t + q[0], 0) / 4, cy = s.pts.reduce((t, q) => t + q[1], 0) / 4;
         s.pts = s.pts.map(([x, y]) => [cx + (x - cx) * c - (y - cy) * sn, cy + (x - cx) * sn + (y - cy) * c]);
-        s.rot = +rotIn.value; syncBox(s); schedulePreview(); return;
+        syncBox(s);
       }
-      if (s.type !== 'rect') return;
-      unPhoto(s); s.rot = +rotIn.value; schedulePreview();
-      clearTimeout(rotTimer); rotTimer = setTimeout(() => rehole(s), 250);
+      s.rot = degrees; rotIn.value = degrees;
+      draw(); schedulePreview();
+      clearTimeout(rotTimer); rotTimer = setTimeout(finishRotation, 250);
     }
     // Tambah slot: kotak siap pakai di tengah bingkai, langsung terpilih; geser untuk memindah,
     // tarik bulatan di pojok kanan bawah untuk mengubah ukuran (sama seperti slot lain).
@@ -254,9 +329,11 @@ export function openEditor(work, defaultName) {
     function updKeepUi() { undoBtn.disabled = !undoStack.length; keepClearBtn.disabled = !keepMask.some(v => v); }
     function pushUndo() { undoStack.push(keepMask.slice()); if (undoStack.length > 15) undoStack.shift(); }
     function tapKeep(p) {
-      const i = slots.findIndex(s => s.kind === 'manual' && s.type === 'quad' && inPoly(s.pts, p.x, p.y));
+      const i = slots.findIndex(s => s.type === 'quad' && inPoly(s.pts, p.x, p.y));
       if (i < 0) { setStatus('Ketuk di dalam slot tambahan (kotak bernomor) pada karakter yang mau tetap di depan.'); return; }
       const s = slots[i], X = Math.floor(p.x), Y = Math.floor(p.y);
+      s.kind = 'manual'; delete s.hole; delete s.region;
+      select(i);
       if (!workPx) workPx = work.getContext('2d').getImageData(0, 0, WW, WH).data;
       const bx0 = Math.max(0, Math.floor(s.x)), by0 = Math.max(0, Math.floor(s.y)), bx1 = Math.min(WW - 1, Math.ceil(s.x + s.w)), by1 = Math.min(WH - 1, Math.ceil(s.y + s.h));
       const inR = (x, y) => x >= bx0 && y >= by0 && x <= bx1 && y <= by1 && inPoly(s.pts, x + 0.5, y + 0.5);
@@ -300,6 +377,7 @@ export function openEditor(work, defaultName) {
       return slots.map(s => {
         if (s.type !== 'quad') return s;
         const m = quadToMask(s);
+        if (s.kind !== 'manual') return { ...m, kind: s.kind, hole: s.hole };
         let any = false; const kc = document.createElement('canvas'); kc.width = m.w; kc.height = m.h;
         const kt = kc.getContext('2d'), kd = kt.createImageData(m.w, m.h);
         for (let y = 0; y < m.h; y++) { const gy = m.y + y; if (gy < 0 || gy >= WH) continue;
@@ -309,8 +387,16 @@ export function openEditor(work, defaultName) {
       });
     }
     function onDetect() { slots = detectSlots(an); lastTap = -1; runHoles(); select(-1); setStatus(); schedulePreview(); }
+    function setSaving(value) {
+      saving = value;
+      $('edOptions').inert = value;
+      $('edSave').disabled = value;
+      $('edSave').textContent = value ? 'Memisahkan latar…' : 'Simpan bingkai';
+    }
     function close(result) {
-      el.hidden = true;
+      closed = true; el.hidden = true; clearTimeout(rotTimer);
+      copyBtn.onclick = pasteUndo.onclick = pasteDone.onclick = fullBtn.onclick = peopleBtn.onclick = allBtn.onclick = null;
+      setSaving(false); $('edOptions').hidden = false; $('edPasteTools').hidden = true;
       cv.removeEventListener('pointerdown', onDown); cv.removeEventListener('pointermove', onMove);
       cv.removeEventListener('pointerup', onUp); cv.removeEventListener('pointercancel', onUp);
       tapBtn.onclick = addBtn.onclick = delBtn.onclick = detBtn.onclick = $('edClearBtn').onclick = null;
@@ -318,23 +404,42 @@ export function openEditor(work, defaultName) {
       document.removeEventListener('keydown', onKey);
       resolve(result);
     }
-    function onKey(e) { if (e.key === 'Escape') close(null); if ((e.key === 'Delete' || e.key === 'Backspace') && document.activeElement === document.body) onDel(); }
+    function onKey(e) {
+      if (e.key === 'Escape') { if (paste) finishPaste(); else close(null); return; }
+      if (!saving && !paste && (e.key === 'Delete' || e.key === 'Backspace') && document.activeElement === document.body) onDel();
+    }
 
     cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
     cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
     tapBtn.onclick = () => setMode('tap'); addBtn.onclick = onAdd;
+    copyBtn.onclick = startPaste; pasteUndo.onclick = undoPaste; pasteDone.onclick = finishPaste;
+    fullBtn.onclick = () => setFill('full', [slots[sel]]);
+    peopleBtn.onclick = () => setFill('photo', [slots[sel]]);
+    allBtn.onclick = () => setFill(slots[sel].kind, slots);
     delBtn.onclick = onDel; detBtn.onclick = onDetect; keepBtn.onclick = () => setMode('keep'); undoBtn.onclick = onUndo; keepClearBtn.onclick = onKeepClear; $('edClearBtn').onclick = onClear; tolIn.oninput = onTol; rotIn.oninput = onRot;
     $('edCancel').onclick = () => close(null);
     $('edSave').onclick = async () => {
       if (!slots.length) { setStatus(); status.textContent = 'Tambahkan minimal satu slot dulu.'; return; }
+      if (saving || drag || paste) return;
+      finishRotation();
       // tunggu hanya kalau ada slot (yang masih dipakai) yang lubangnya belum siap
-      if (holesBusy && slots.some(s => s.kind === 'photo' && !s.hole)) { status.textContent = 'Tunggu sebentar, latar foto sedang dipisahkan…'; await holesReady; }
+      const missing = () => slots.findIndex(s => s.kind === 'photo' && !s.hole);
+      if (missing() >= 0) {
+        setSaving(true);
+        status.textContent = 'Tunggu sebentar, latar foto sedang dipisahkan…';
+        await holesReady;
+        if (closed) return;
+        setSaving(false);
+        if (missing() >= 0) {
+          select(missing()); setStatus(`Periksa posisi slot ${sel + 1} atau pilih Ganti seluruh foto.`); return;
+        }
+      }
       close({ name: nameIn.value.trim() || defaultName, slots: sortSlots(finalSlots()), fixedBackground: $('edFixedBackground').checked });
     };
     document.addEventListener('keydown', onKey);
 
     el.hidden = false; runHoles(); mode = 'select'; setMode('select'); select(-1); setStatus(); updKeepUi(); schedulePreview();
-    tapBtn.focus();
+    el.scrollTop = 0; tapBtn.focus({ preventScroll: true });
   });
 }
 
