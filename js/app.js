@@ -1,7 +1,7 @@
 import { FRAMES, CATEGORIES, frameById } from './frames.js';
 import { renderFrame, renderToCanvas, hitSlot, frameTextFields } from './render.js';
 import { FaceCounter, poseList, peopleSvg } from './poses.js';
-import { CUSTOM_CATEGORY, fileToWorkCanvas, saveCustom, loadCustomFrames, dbDel } from './custom-frames.js';
+import { CUSTOM_CATEGORY, fileToWorkCanvas, loadImage, saveCustom, loadCustomFrames, dbDel } from './custom-frames.js';
 import { openEditor } from './editor.js';
 import { defaultCrop, editGalleryPhotos } from './crop.js';
 import { photoSettings } from './filters.js';
@@ -20,8 +20,9 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let customFrames = [];
 const allFrames = () => FRAMES.concat(customFrames);
 const findFrame = id => allFrames().find(f => f.id === id);
-let frame = frameById(store.get('frame', 'strip3')) || FRAMES[0];
-let category = store.get('cat', frame.category);
+const initialFrame = frameById(store.get('frame', 'strip3')) || FRAMES[0];
+let frame = initialFrame.artwork ? FRAMES[0] : initialFrame;
+let category = store.get('cat', initialFrame.category);
 let photos = [];            // indeks < jumlah slot = slot; sisanya = foto cadangan
 let mode = 'select';        // 'select' | 'result'
 let selected = new Set();   // indeks foto (slot atau cadangan)
@@ -514,6 +515,12 @@ $('restoreText').onclick = () => {
 };
 
 // ---------------- Panel pilih bingkai ----------------
+// Muat PNG saat kategorinya dibuka. Jangan simpan thumbnail tanpa lapisan depan.
+function loadArtwork(f) {
+  return f.loading ??= loadImage(f.artwork).then(image => {
+    f.fg = (ctx, w, h) => ctx.drawImage(image, 0, 0, w, h);
+  }).catch(err => { delete f.loading; throw err; });
+}
 const thumbFrameCache = new Map();
 function frameThumb(f) {
   let c = thumbFrameCache.get(f.id);
@@ -555,9 +562,21 @@ function renderFrameList() {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'frame-item'; b.setAttribute('aria-pressed', String(f.id === frame.id));
     b.setAttribute('aria-label', `${f.name}, ${f.slots.length} foto`); b.disabled = shooting;
-    b.appendChild(frameThumb(f));
+    const pending = f.artwork && !f.fg;
+    const thumb = pending ? document.createElement('canvas') : frameThumb(f);
+    b.appendChild(thumb);
     const nm = document.createElement('span'); nm.className = 'fname'; nm.textContent = f.name; b.appendChild(nm);
     const ct = document.createElement('span'); ct.className = 'fcount'; ct.textContent = `${f.slots.length} foto`; b.appendChild(ct);
+    if (pending) {
+      thumb.width = Math.round(200 * f.w / f.h); thumb.height = 200; thumb.setAttribute('aria-hidden', 'true');
+      b.disabled = true; b.dataset.loading = 'true'; ct.textContent = 'Memuat…';
+      loadArtwork(f).then(() => {
+        if (!b.isConnected) return;
+        thumb.replaceWith(frameThumb(f));
+        ct.textContent = `${f.slots.length} foto`;
+        delete b.dataset.loading; b.disabled = shooting;
+      }).catch(() => { ct.textContent = 'Gagal dimuat. Buka ulang kategori.'; });
+    }
     // dari 'Ganti bingkai', mengetuk bingkai yang sedang dipakai = batal (stiker dsb. tetap)
     b.onclick = () => { if (frameBackup && f.id === frame.id && f.id === frameBackup.frameId) $('cancelFrameBtn').click(); else setFrame(f.id); };
     if (f.custom) {
@@ -595,7 +614,7 @@ function askDelete(f, list) {
 const escapeHtml = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function setFrame(id, keepCategory) {
-  const f = findFrame(id); if (!f || shooting) return;
+  const f = findFrame(id); if (!f || shooting || (f.artwork && !f.fg)) return;
   frame = f; store.set('frame', f.id); galleryMessage('');
   if (!keepCategory) { category = f.category; }
   // pindahkan foto ke bingkai baru sesuai urutan; yang tidak muat jadi foto cadangan
@@ -1127,7 +1146,7 @@ function updateUi() {
   $('retakeBtn').textContent = slotSel.length > 1 ? `Ulang ${slotSel.length} foto ini` : 'Ulang foto ini';
   $('swapBtn').disabled = shooting || sel.length !== 2;
   $('clearSelBtn').disabled = sel.length === 0;
-  document.querySelectorAll('.frame-item, .cat-tab').forEach(b => { if (b.classList.contains('frame-item')) b.disabled = shooting; });
+  document.querySelectorAll('.frame-item').forEach(b => { b.disabled = shooting || !!b.dataset.loading; });
   if (result) renderTray();
   canvas.style.touchAction = result && stickers.length ? 'none' : '';
   const bar = $('shutterBar'), sh = $('shutterBtn');
@@ -1211,9 +1230,12 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   updateCountLabel(); updatePoseText();
   renderStickerTools();
   renderTabs(); renderFrameList(); layoutStage(true); updateUi();
+  const savedArt = initialFrame.artwork ? loadArtwork(initialFrame).catch(() => null) : null;
   customFrames = await loadCustomFrames();
+  await savedArt;
   const saved = store.get('frame', null);
-  if (saved && saved !== frame.id && findFrame(saved)) setFrame(saved);
+  const target = findFrame(saved);
+  if (target && saved !== frame.id && (!target.artwork || target.fg) && !shooting && !photos.some(Boolean)) setFrame(saved);
   else if (category === CUSTOM_CATEGORY) renderFrameList();
 })();
 

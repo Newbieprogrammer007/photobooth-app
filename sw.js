@@ -2,7 +2,7 @@
 // - File aplikasi (HTML/JS/CSS): ambil dari jaringan dulu supaya pembaruan langsung terlihat; kalau offline pakai cache.
 // - Aset CDN (gifenc, MediaPipe, model): pakai cache lalu perbarui di belakang (stale-while-revalidate).
 // Naikkan VERSION setiap kali daftar file berubah.
-const VERSION = 'v8';
+const VERSION = 'v9';
 const SHELL = `pb-shell-${VERSION}`;
 const CDN = `pb-cdn-${VERSION}`;
 const SHELL_FILES = [
@@ -10,6 +10,7 @@ const SHELL_FILES = [
   './js/app.js', './js/anim.js', './js/arcade.js', './js/crop.js', './js/custom-frames.js', './js/draw.js', './js/editor.js', './js/filters.js',
   './js/effects.js', './js/effect-controls.js', './js/fisheye.js', './js/frames.js', './js/poses.js', './js/render.js', './js/segment.js', './js/stickers.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
+  './icons/frame-spider-man-brand-new-day.png',
 ];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'storage.googleapis.com'];
 

@@ -259,6 +259,17 @@ add({ id: 'kolase-wisuda', name: 'Kolase Wisuda', category: 'Wisuda', w: 1200, h
   fg: footer(1290, { color: '#FDE68A', title: 'Langkah Baru Dimulai', font: `italic 700 ${54}px ${SERIF}` }) });
 
 // ===== Lucu & Ceria =====
+// Lubang di strip kiri miring 2°. Tepi slot sedikit masuk ke bawah PNG
+// agar tidak muncul garis putih saat kamera, pratinjau dan unduhan diskalakan.
+add({ id: 'spider-man-brand-new-day', name: 'Spider-Man Brand New Day', category: 'Lucu & Ceria',
+  w: 1350, h: 2400, artwork: 'icons/frame-spider-man-brand-new-day.png',
+  slotFill: '#132849', numColor: '#d7e7ff',
+  slots: [
+    { x: 201, y: 305, w: 456, h: 383, rot: 2 },
+    { x: 188, y: 692, w: 456, h: 362, rot: 2 },
+    { x: 175, y: 1057, w: 456, h: 370, rot: 2 },
+    { x: 162, y: 1431, w: 456, h: 376, rot: 2 },
+  ] });
 arcadeFrames.forEach(add);
 {
   const L = grid(2, 2, { top: 160, foot: 230, r: 6 });
