@@ -1,8 +1,8 @@
 // Service worker Photobooth: aplikasi tetap bisa dibuka tanpa internet setelah kunjungan pertama.
 // - File aplikasi (HTML/JS/CSS): ambil dari jaringan dulu supaya pembaruan langsung terlihat; kalau offline pakai cache.
-// - Aset CDN (gifenc, MediaPipe, model): pakai cache lalu perbarui di belakang (stale-while-revalidate).
+// - Aset CDN (MediaPipe, model): pakai cache lalu perbarui di belakang (stale-while-revalidate).
 // Naikkan VERSION setiap kali daftar file berubah.
-const VERSION = 'v11';
+const VERSION = 'v12';
 const SHELL = `pb-shell-${VERSION}`;
 const CDN = `pb-cdn-${VERSION}`;
 const SHELL_FILES = [
@@ -11,7 +11,7 @@ const SHELL_FILES = [
   './js/effects.js', './js/effect-controls.js', './js/fisheye.js', './js/frames.js', './js/poses.js', './js/render.js', './js/segment.js', './js/stickers.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
   './icons/frame-spider-man-brand-new-day.png',
-  './js/background.js', './js/pan-zoom.js',
+  './js/background.js', './js/pan-zoom.js', './js/video.js', './js/mp4-muxer.js',
 ];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'storage.googleapis.com'];
 

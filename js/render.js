@@ -280,10 +280,13 @@ function maskAlpha(s, x, y) {
   return d[(y * s.mask.width + x) * 4 + 3] || 0;
 }
 
-export function renderToCanvas(frame, longSide, opts = {}) {
+export function renderToCanvas(frame, longSide, opts = {}, c = document.createElement('canvas')) {
   const scale = longSide / Math.max(frame.w, frame.h);
-  const c = document.createElement('canvas');
-  c.width = Math.round(frame.w * scale); c.height = Math.round(frame.h * scale);
-  renderFrame(c.getContext('2d'), frame, scale, opts);
+  const width = Math.round(frame.w * scale), height = Math.round(frame.h * scale);
+  if (c.width !== width) c.width = width;
+  if (c.height !== height) c.height = height;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, width, height);
+  renderFrame(ctx, frame, scale, opts);
   return c;
 }

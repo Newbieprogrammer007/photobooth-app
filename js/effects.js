@@ -67,7 +67,7 @@ function sparkles(ctx, w, h, amount, index, gray) {
   ctx.save();
   ctx.fillStyle = gray ? '#fff' : '#fffef2'; ctx.shadowColor = gray ? '#eee' : '#ffe5a2'; ctx.shadowBlur = size * .018;
   for (let i = 0; i < 18; i++) {
-    // Pertahankan posisi bintang antar-frame GIF dan sisakan area wajah di tengah.
+    // Pertahankan posisi bintang sepanjang video dan sisakan area wajah di tengah.
     const x = i % 2 ? .045 + rand() * .22 : .735 + rand() * .22;
     const y = .065 + rand() * .84, r = size * (.011 + rand() ** 2 * .042);
     ctx.save(); ctx.translate(x * w, y * h); ctx.rotate(rand() * .6 - .3);

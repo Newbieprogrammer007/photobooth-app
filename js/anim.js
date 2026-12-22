@@ -1,91 +1,79 @@
-// Animasi boomerang: setiap foto punya burst pendek (photo._burst, ~1 detik sebelum jepret).
-// Semua slot memutar burst-nya maju lalu mundur di dalam bingkai, lalu disimpan sebagai GIF
-// (gifenc dari CDN). Kalau GIF gagal, dipakai video WebM/MP4 dari MediaRecorder.
-import { resultCanvas } from './background.js';
+import { drawResult, resultSize } from './background.js';
+import { loadImage } from './custom-frames.js';
+import { FPS, encodeVideo } from './video.js';
 
-const GIFENC_URL = 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js';
-export const ANIM_SIDE = 720;
-const DELAY = 90; // ms per gambar
+export const hasBursts = photos => photos.some(p => p?._burst?.length > 1);
 
-export function hasBursts(photos) { return photos.some(p => p && p._burst && p._burst.length > 1); }
-
-// Urutan gambar boomerang: 0..N-1 lalu N-2..1
-function sequence(photos) {
-  const n = Math.max(...photos.map(p => (p && p._burst ? p._burst.length : 1)));
-  const idx = []; for (let i = 0; i < n; i++) idx.push(i); for (let i = n - 2; i > 0; i--) idx.push(i);
-  return { n, idx };
-}
-function sourcesAt(photos, k, n) {
-  return photos.map(p => {
-    if (!p || !p._burst || !p._burst.length) return p;
-    const b = p._burst; return b[Math.min(b.length - 1, Math.round(k * (b.length - 1) / Math.max(1, n - 1)))];
-  });
-}
-const tick = () => new Promise(r => setTimeout(r, 0));
-
-export async function renderFrames(frame, photos, opts, onProgress) {
-  const { n, idx } = sequence(photos), out = [];
-  const cache = new Map();
-  for (let j = 0; j < idx.length; j++) {
-    const k = idx[j];
-    if (!cache.has(k)) {
-      cache.set(k, resultCanvas(frame, ANIM_SIDE, { ...opts, sources: sourcesAt(photos, k, n), numbers: false }));
-      await tick();
+// Simpan hanya detik terakhir. JPEG berkualitas tinggi membatasi penggunaan
+// memori pada ponsel saat beberapa slot merekam gerakan sekaligus.
+export function startBurst(source, mirror) {
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { alpha: false });
+  const samples = [];
+  let pending = 0;
+  function sample() {
+    if (pending >= 3 || samples.length >= FPS) return;
+    const src = source(), w = src.videoWidth || src.width, h = src.videoHeight || src.height;
+    if (!w || !h) return;
+    if (samples.length === 0) {
+      const scale = Math.min(1, 1920 / Math.max(w, h), Math.sqrt(1920 * 1080 / (w * h)));
+      canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+      if (mirror) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
     }
-    out.push(cache.get(k));
-    onProgress && onProgress((j + 1) / idx.length * 0.5);
+    ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+    pending++;
+    samples.push(new Promise(resolve => {
+      canvas.toBlob(blob => { pending--; resolve(blob); }, 'image/jpeg', .95);
+    }));
   }
-  return out;
+  sample();
+  const timer = setInterval(sample, 1000 / FPS);
+  return async () => {
+    clearInterval(timer);
+    const frames = (await Promise.all(samples)).filter(Boolean);
+    canvas.width = 0;
+    return frames;
+  };
 }
 
-export async function makeBoomerang(frame, photos, opts, onProgress) {
-  const canvases = await renderFrames(frame, photos, opts, onProgress);
-  try {
-    return await encodeGif(canvases, onProgress);
-  } catch (e) {
-    console.info('GIF tidak tersedia, memakai video.', e && e.message);
-    return encodeVideo(canvases);
+async function decodePhoto(photo, step) {
+  const burst = photo?._burst;
+  if (!burst?.length || step === FPS) return photo;
+  const blob = burst[Math.min(burst.length - 1, Math.floor(step * burst.length / FPS))];
+  let image;
+  if (window.createImageBitmap) image = await createImageBitmap(blob);
+  else {
+    const url = URL.createObjectURL(blob);
+    try { image = await loadImage(url); } finally { URL.revokeObjectURL(url); }
   }
+  image._capturedAt = photo._capturedAt;
+  return image;
 }
 
-async function encodeGif(canvases, onProgress) {
-  const { GIFEncoder, quantize, applyPalette } = await import(/* @vite-ignore */ GIFENC_URL);
-  const w = canvases[0].width, h = canvases[0].height, gif = GIFEncoder();
-  const done = new Map();
-  for (let j = 0; j < canvases.length; j++) {
-    const c = canvases[j];
-    let f = done.get(c);
-    if (!f) {
-      const data = c.getContext('2d').getImageData(0, 0, w, h).data;
-      const palette = quantize(data, 256, { format: 'rgb444' });
-      f = { index: applyPalette(data, palette, 'rgb444'), palette };
-      done.set(c, f);
+// Format video standar untuk media sosial. Seluruh bingkai tetap terlihat.
+export async function makeBoomerang(frame, photos, opts, progress, signal) {
+  const { w, h } = resultSize(frame, opts.background);
+  const canvas = document.createElement('canvas');
+  canvas.width = w > h ? 1920 : 1080;
+  canvas.height = w > h ? 1080 : 1920;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const scale = Math.min(canvas.width / w, canvas.height / h);
+  const layer = document.createElement('canvas');
+  layer.width = Math.round(w * scale); layer.height = Math.round(h * scale);
+  const t = layer.getContext('2d');
+  const printCanvas = document.createElement('canvas');
+  const draw = async index => {
+    const step = index <= FPS ? index : 2 * FPS - index;
+    const sources = await Promise.all(photos.map(p => decodePhoto(p, step)));
+    try {
+      if (signal.aborted) throw signal.reason;
+      t.clearRect(0, 0, layer.width, layer.height);
+      drawResult(t, frame, scale, { ...opts, sources, backgroundSources: photos, printCanvas, numbers: false });
+      ctx.fillStyle = '#fff7ed';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(layer, Math.floor((canvas.width - layer.width) / 2), Math.floor((canvas.height - layer.height) / 2));
+    } finally {
+      sources.forEach((src, i) => { if (src !== photos[i]) src.close?.(); });
     }
-    gif.writeFrame(f.index, w, h, { palette: f.palette, delay: DELAY, repeat: 0 });
-    onProgress && onProgress(0.5 + (j + 1) / canvases.length * 0.5);
-    await tick();
-  }
-  gif.finish();
-  return { blob: new Blob([gif.bytes()], { type: 'image/gif' }), ext: 'gif' };
-}
-
-function encodeVideo(canvases) {
-  return new Promise((resolve, reject) => {
-    if (typeof MediaRecorder === 'undefined') { reject(new Error('Perekam video tidak tersedia')); return; }
-    const c = document.createElement('canvas'); c.width = canvases[0].width; c.height = canvases[0].height;
-    const t = c.getContext('2d'); t.drawImage(canvases[0], 0, 0);
-    const type = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(x => MediaRecorder.isTypeSupported(x));
-    if (!type) { reject(new Error('Format video tidak didukung')); return; }
-    const rec = new MediaRecorder(c.captureStream(30), { mimeType: type, videoBitsPerSecond: 2_500_000 });
-    const parts = [];
-    rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
-    rec.onstop = () => resolve({ blob: new Blob(parts, { type: type.split(';')[0] }), ext: type.startsWith('video/mp4') ? 'mp4' : 'webm' });
-    rec.start();
-    let j = 0, loops = 0;
-    const timer = setInterval(() => {
-      t.drawImage(canvases[j], 0, 0);
-      j++; if (j >= canvases.length) { j = 0; loops++; }
-      if (loops >= 3) { clearInterval(timer); rec.stop(); }
-    }, DELAY);
-  });
+  };
+  return encodeVideo(canvas, FPS * 2, 3, draw, progress, signal);
 }

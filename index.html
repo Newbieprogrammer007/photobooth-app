@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Photobooth">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="description" content="Photobooth di browser: pilih bingkai, foto dengan hitung mundur, tambah stiker, lalu unduh foto atau GIF.">
+<meta name="description" content="Photobooth di browser: pilih bingkai, foto dengan hitung mundur, tambah stiker, lalu unduh foto atau video HD.">
 </head>
 <body>
 <div id="intro" class="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle" aria-describedby="introDesc" hidden>
@@ -28,7 +28,7 @@
     <ol class="intro-steps">
       <li><span class="intro-num" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="4" y="3" width="16" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><rect x="7.5" y="6.5" width="9" height="5" rx="1" fill="currentColor"/><rect x="7.5" y="13.5" width="9" height="4" rx="1" fill="currentColor"/></svg></span><span><strong>Pilih bingkai</strong> atau unggah bingkai sendiri</span></li>
       <li><span class="intro-num" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.3" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></span><span><strong>Bergaya &amp; foto</strong> &ndash; hitung mundur memotret otomatis</span></li>
-      <li><span class="intro-num" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>Unduh atau bagikan</strong> foto dan GIF-nya</span></li>
+      <li><span class="intro-num" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>Unduh atau bagikan</strong> foto dan video HD</span></li>
     </ol>
     <button id="introStart" class="btn btn-primary big intro-btn" type="button">Mulai foto</button>
     <div class="intro-links">
@@ -186,11 +186,11 @@
       </div>
       <div class="download-row">
         <button id="downloadBtn" class="btn btn-primary big" type="button">Unduh foto</button>
-        <button id="gifDlBtn" class="btn btn-primary big" type="button">Unduh GIF</button>
+        <button id="videoDlBtn" class="btn btn-primary big" type="button">Unduh video HD</button>
       </div>
-      <button id="gifBtn" class="btn btn-secondary full" type="button" aria-expanded="false">Pratinjau GIF</button>
+      <button id="videoBtn" class="btn btn-secondary full" type="button" aria-expanded="false" aria-controls="videoPreview">Pratinjau video HD</button>
       <p id="downloadMsg" class="hint" role="status"></p>
-      <img id="gifPreview" class="gif-preview" alt="Pratinjau animasi boomerang" hidden>
+      <video id="videoPreview" class="video-preview" aria-label="Pratinjau video HD" playsinline controls muted loop hidden></video>
       <button id="changeFrameBtn" class="btn btn-secondary full" type="button">Ganti bingkai</button>
     </div>
   </section>

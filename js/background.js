@@ -93,9 +93,10 @@ export function drawResult(ctx, frame, scale, opts) {
   const bg = opts.background;
   if (!bg || frame.fixedBackground) return renderFrame(ctx, frame, scale, opts);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  paintBackground(ctx, frame, bg, opts.sources);
+  // Video hanya menggerakkan foto di dalam bingkai, bukan salinan di latar.
+  paintBackground(ctx, frame, bg, opts.backgroundSources ?? opts.sources);
   const parts = placements(frame, bg);
-  const strip = opts.printPreview ?? renderToCanvas(frame, Math.min(2400, Math.max(frame.w, frame.h) * parts[0].scale * scale), opts);
+  const strip = opts.printPreview ?? renderToCanvas(frame, Math.min(2400, Math.max(frame.w, frame.h) * parts[0].scale * scale), opts, opts.printCanvas);
   for (const p of parts) {
     ctx.save();
     ctx.scale(scale, scale);

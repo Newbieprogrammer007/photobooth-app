@@ -8,7 +8,7 @@ import { defaultCrop, editGalleryPhotos } from './crop.js';
 import { photoSettings } from './filters.js';
 import { setupEffectControls } from './effect-controls.js';
 import { EMOJIS, TEXT_COLORS, hitSticker, measure } from './stickers.js';
-import { makeBoomerang, hasBursts } from './anim.js';
+import { startBurst, makeBoomerang, hasBursts } from './anim.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -122,7 +122,7 @@ const landTabBar = document.createElement('div'); landTabBar.className = 'land-t
   for (const el of $('resultPanel').children) {
     if (el.classList.contains('sticker-box')) mark(el, 'stiker');
     else if (el.id === 'bgOpen') mark(el, 'foto unduh');
-    else if (el.matches('.download-row, #gifBtn, #downloadMsg, #gifPreview, #changeFrameBtn')) mark(el, 'unduh');
+    else if (el.matches('.download-row, #videoBtn, #downloadMsg, #videoPreview, #changeFrameBtn')) mark(el, 'unduh');
     else mark(el, 'foto');
   }
 })();
@@ -236,7 +236,7 @@ switchBtn.onclick = () => { facing = facing === 'user' ? 'environment' : 'user';
 // ---------------- Lensa 0,5× ----------------
 // 1) Lensa sungguhan kalau ada: zoom < 1 (Android) atau kamera "Ultra Wide" (iPhone, kamera belakang).
 // 2) Kalau tidak ada (kamera depan, webcam): efek lensa lebar tiruan (cembung + vignette) lewat WebGL,
-//    dipakai di pratinjau, foto, dan GIF. Ditandai "efek" supaya jujur.
+//    dipakai di pratinjau, foto, dan video. Ditandai "efek" supaya jujur.
 let lens = store.get('lens', 1) === 0.5 ? 0.5 : 1;
 const lensInfo = { zoom: null, wideId: null };
 async function detectLenses() {
@@ -314,7 +314,7 @@ function wideFx() {
   return wideGl;
 }
 function slotAspect(i) { const s = i >= 0 && frame.slots[i]; return s && s.w && s.h ? s.w / s.h : null; }
-// Sumber gambar kamera untuk pratinjau, foto, dan GIF (aspect = rasio slot tujuan).
+// Sumber gambar kamera untuk pratinjau, foto, dan video (aspect = rasio slot tujuan).
 function camSource(aspect) {
   if (!fakeWide() || video.readyState < 2) return video;
   const fx = wideFx(), { cv, gl } = fx, vw = video.videoWidth, vh = video.videoHeight;
@@ -363,28 +363,6 @@ function capture() {
   c._capturedAt = Date.now();
   return c;
 }
-// Gambar kecil untuk animasi boomerang (sisi panjang 480px), dicerminkan sama seperti foto.
-const BURST_SIDE = 480, BURST_FRAMES = 10, BURST_STEP = 100;
-function captureSmall() {
-  const src = camSource(slotAspect(activeSlot())), sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
-  const k = Math.min(1, BURST_SIDE / Math.max(sw, sh));
-  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const t = c.getContext('2d');
-  if (facing === 'user') { t.translate(w, 0); t.scale(-1, 1); }
-  t.drawImage(src, 0, 0, w, h);
-  c._capturedAt = Date.now();
-  return c;
-}
-// Rekam terus selama hitung mundur; yang dipakai ~1 detik terakhir sebelum jepret.
-function startBurst() {
-  const ring = [];
-  const timer = setInterval(() => {
-    if (video.readyState < 2) return;
-    ring.push(captureSmall()); if (ring.length > BURST_FRAMES - 1) ring.shift();
-  }, BURST_STEP);
-  return () => { clearInterval(timer); ring.push(captureSmall()); return ring; };
-}
 async function shootInto(targets) {
   if (!cameraOn && !(await startCamera())) return;
   shooting = true; faces.paused = true; galleryMessage(''); updateUi();
@@ -392,16 +370,19 @@ async function shootInto(targets) {
   for (const idx of targets) {
     retakeTarget = idx; hidePoseForShot(false); refresh();
     $('progressText').textContent = `Foto ${idx + 1} dari ${n()}`;
-    const stopBurst = startBurst();
+    let stopBurst;
     for (let k = delay; k > 0; k--) {
-      if (k === 1) hidePoseForShot(true);
+      if (k === 1) {
+        hidePoseForShot(true);
+        stopBurst = startBurst(() => camSource(slotAspect(idx)), facing === 'user');
+      }
       countdownEl.textContent = String(k); countdownEl.hidden = false;
       await sleep(1000);
     }
     countdownEl.hidden = true;
     const burst = stopBurst();
-    photos[idx] = capture(); photos[idx]._burst = burst; thumbCache.delete(photos[idx]);
-    gifReset();
+    photos[idx] = capture(); photos[idx]._burst = await burst;
+    resetVideo();
     if (!reduceMotion) { flashEl.hidden = false; setTimeout(() => { flashEl.hidden = true; }, 350); }
     nextPose(); await sleep(450);
   }
@@ -486,7 +467,7 @@ function openCrop(index) {
     sources: photos.slice(0, n()), filter, stickers, texts: currentTexts(),
   }, index, photoThumb, () => {
     $('downloadMsg').textContent = '';
-    gifReset(); refresh(); scheduleBlob();
+    resetVideo(); refresh(); scheduleBlob();
   });
 }
 function selectedGallery() {
@@ -511,13 +492,13 @@ function renderFrameFields() {
     input.placeholder = 'Tanpa teks'; input.value = currentTexts()?.[key] ?? original;
     input.oninput = () => {
       frameEdits.set(frame.id, { ...currentTexts(), [key]: input.value });
-      gifReset(); draw(); scheduleBlob();
+      resetVideo(); draw(); scheduleBlob();
     };
     label.appendChild(input); container.appendChild(label);
   });
 }
 $('restoreText').onclick = () => {
-  frameEdits.delete(frame.id); renderFrameFields(); gifReset(); draw(); scheduleBlob();
+  frameEdits.delete(frame.id); renderFrameFields(); resetVideo(); draw(); scheduleBlob();
 };
 
 // ---------------- Panel pilih bingkai ----------------
@@ -627,7 +608,7 @@ function setFrame(id, keepCategory) {
   const list = photos.filter(Boolean);
   photos = list.slice();
   while (photos.length < n()) photos.push(null);
-  selected.clear(); clearStickers(); gifReset();
+  selected.clear(); clearStickers(); resetVideo();
   if (mode === 'result' && !allFilled()) mode = 'select';
   renderTabs(); renderFrameList(); layoutStage(true); updateUi(); refresh(); scheduleBlob();
   updatePoseText();
@@ -673,7 +654,7 @@ function toggleSelect(i) {
 function swapPhotos(a, b) {
   if (a === b) return;
   [photos[a], photos[b]] = [photos[b], photos[a]];
-  gifReset(); selected.clear(); updateUi(); draw(); scheduleBlob();
+  resetVideo(); selected.clear(); updateUi(); draw(); scheduleBlob();
 }
 $('retakeBtn').onclick = () => {
   const targets = [...selected].filter(i => i < n()).sort((a, b) => a - b);
@@ -702,7 +683,7 @@ $('cancelFrameBtn').onclick = () => {
   b.crops.forEach((crop, i) => { if (crop) photos[i]._crop = crop; });
   stickers = b.stickers.map(s => ({ ...s })); selSticker = -1;
   selected.clear(); mode = 'result';
-  renderTabs(); renderFrameList(); syncEffects(filter); gifReset();
+  renderTabs(); renderFrameList(); syncEffects(filter); resetVideo();
   updateUi(); stickersChanged(); refresh(); scheduleBlob();
   $('changeFrameBtn').focus();
 };
@@ -714,7 +695,7 @@ $('bgOpen').onclick = () => {
   editBackground(frame, { sources: photos.slice(0, n()), filter, stickers, texts: currentTexts(), background }, value => {
     background = value;
     $('downloadMsg').textContent = '';
-    gifReset(); updateUi(); scheduleBlob();
+    resetVideo(); updateUi(); scheduleBlob();
   });
 };
 
@@ -726,7 +707,7 @@ $('resetYes').onclick = () => {
   frameEdits.clear(); renderFrameFields(); galleryMessage('');
   $('frameTextBox').open = false;
   background = null;
-  clearStickers(); gifReset(); frameBackup = null;
+  clearStickers(); resetVideo(); frameBackup = null;
   updateUi(); refresh();
 };
 
@@ -859,52 +840,60 @@ $('downloadBtn').onclick = async () => {
   } finally { btn.disabled = false; }
 };
 
-// ---------------- Animasi boomerang ----------------
-let gifResult = null, gifBusy = false, gifRevision = 0;
-function gifReset() {
-  gifRevision++;
-  gifResult = null;
-  const img = $('gifPreview'); if (img.src) { URL.revokeObjectURL(img.src); img.removeAttribute('src'); }
-  showGifPreview(false);
+// ---------------- Video boomerang ----------------
+let videoResult = null, videoJob = null;
+const preview = $('videoPreview'), previewBtn = $('videoBtn'), videoDl = $('videoDlBtn');
+function showVideoPreview(show) {
+  preview.hidden = !show;
+  previewBtn.textContent = show ? 'Tutup pratinjau video' : 'Pratinjau video HD';
+  previewBtn.setAttribute('aria-expanded', String(show));
+  if (!show) { preview.pause(); return; }
+  if (!preview.hasAttribute('src')) preview.src = URL.createObjectURL(videoResult.blob);
+  preview.play().catch(() => {}); // Kontrol putar tetap tersedia jika autoplay diblokir.
 }
-// Satu GIF dipakai bersama oleh Pratinjau GIF dan Unduh GIF; dibuat ulang hanya kalau foto/filter/stiker/bingkai berubah (gifReset).
-let gifJob = null;
-async function ensureGif(btn) {
-  const msg = $('downloadMsg'), list = photos.slice(0, n());
-  if (!hasBursts(list)) { msg.textContent = 'Animasi hanya tersedia untuk foto yang diambil dengan kamera di sesi ini.'; return null; }
-  if (gifResult) return gifResult;
-  if (!gifJob) {
-    const label = btn.textContent; gifBusy = true;
-    $('gifBtn').disabled = $('gifDlBtn').disabled = true;
-    msg.textContent = 'Membuat animasi… 0%';
-    const revision = gifRevision;
-    gifJob = makeBoomerang(frame, list, { filter, stickers, texts: currentTexts(), background: activeBackground() }, p => { const t = `Membuat animasi… ${Math.round(p * 100)}%`; msg.textContent = t; btn.textContent = `${Math.round(p * 100)}%`; })
-      .then(r => { msg.textContent = ''; if (revision !== gifRevision) return null; gifResult = r; return r; })
-      .finally(() => { gifJob = null; gifBusy = false; btn.textContent = label; $('gifBtn').disabled = $('gifDlBtn').disabled = false; });
+function resetVideo() {
+  videoJob?.abort();
+  videoResult = null;
+  showVideoPreview(false);
+  if (preview.hasAttribute('src')) {
+    URL.revokeObjectURL(preview.src); preview.removeAttribute('src'); preview.load();
   }
-  return gifJob;
 }
-function showGifPreview(show) {
-  const img = $('gifPreview'), btn = $('gifBtn');
-  if (show && gifResult && gifResult.ext === 'gif') {
-    if (!img.src) img.src = URL.createObjectURL(gifResult.blob);
-    img.hidden = false; btn.textContent = 'Tutup pratinjau GIF'; btn.setAttribute('aria-expanded', 'true');
-  } else { img.hidden = true; btn.textContent = 'Pratinjau GIF'; btn.setAttribute('aria-expanded', 'false'); }
+async function prepareVideo(download) {
+  const msg = $('downloadMsg'), list = photos.slice(0, n());
+  if (!hasBursts(list) || videoJob) return;
+  const job = new AbortController();
+  videoJob = job;
+  previewBtn.disabled = videoDl.disabled = true;
+  try {
+    if (!videoResult) {
+      msg.textContent = 'Menyiapkan video HD…';
+      const result = await makeBoomerang(frame, list, {
+        filter, stickers, texts: currentTexts(), background: activeBackground(),
+      }, p => {
+        if (!job.signal.aborted) msg.textContent = `Membuat video HD… ${Math.round(p * 100)}%`;
+      }, job.signal);
+      if (job.signal.aborted) return;
+      videoResult = result;
+    }
+    const { blob, ext } = videoResult;
+    const format = ext === 'mp4' ? 'MP4' : 'WebM';
+    msg.textContent = ext === 'mp4' ? '' : 'Browser ini menggunakan video WebM karena MP4 tidak tersedia.';
+    if (download) await saveBlob(blob, fileName(ext), msg, `Video HD (${format}) tersimpan.`);
+    else showVideoPreview(true);
+  } catch (err) {
+    if (!job.signal.aborted) {
+      console.error(err);
+      msg.textContent = 'Gagal menyiapkan video HD. Coba lagi di Chrome atau Safari terbaru.';
+    }
+  } finally {
+    if (job.signal.aborted) msg.textContent = '';
+    videoJob = null;
+    previewBtn.disabled = videoDl.disabled = false;
+  }
 }
-$('gifBtn').onclick = async () => {
-  if (!$('gifPreview').hidden) { showGifPreview(false); return; }
-  try {
-    const r = await ensureGif($('gifBtn')); if (!r) return;
-    if (r.ext === 'gif') showGifPreview(true); else $('downloadMsg').textContent = 'Pratinjau tidak tersedia di browser ini; animasi dibuat sebagai video. Pakai Unduh GIF untuk menyimpannya.';
-  } catch (e) { console.error(e); $('downloadMsg').textContent = 'Gagal membuat animasi. Coba lagi.'; }
-};
-$('gifDlBtn').onclick = async () => {
-  const msg = $('downloadMsg');
-  try {
-    const r = await ensureGif($('gifDlBtn')); if (!r) return;
-    await saveBlob(r.blob, fileName(r.ext), msg, r.ext === 'gif' ? 'Animasi GIF tersimpan.' : 'Animasi tersimpan sebagai video.');
-  } catch (e) { console.error(e); msg.textContent = 'Gagal membuat animasi. Coba lagi.'; }
-};
+previewBtn.onclick = () => preview.hidden ? prepareVideo(false) : showVideoPreview(false);
+videoDl.onclick = () => prepareVideo(true);
 
 // ---------------- Efek foto ----------------
 function comparePhoto(before) {
@@ -916,7 +905,7 @@ function comparePhoto(before) {
 const syncEffects = setupEffectControls(filter, value => {
   filter = value;
   store.set('filter', filter);
-  gifReset(); scheduleBlob(); comparePhoto(false);
+  resetVideo(); scheduleBlob(); comparePhoto(false);
 }, comparePhoto);
 $('fxOpen').onclick = () => { $('fxDialog').showModal(); draw(); };
 $('fxDone').onclick = () => $('fxDialog').close();
@@ -931,7 +920,7 @@ function handleRadius() {
   return 22 / Math.max(.0001, dispScale * (bg ? placements(frame, bg)[0].scale : 1));
 }
 function stickersChanged() {
-  gifReset(); scheduleBlob(); draw();
+  resetVideo(); scheduleBlob(); draw();
   $('clearStickersBtn').hidden = stickers.length === 0;
   canvas.style.touchAction = mode === 'result' && stickers.length ? 'none' : '';
   const s = stickers[selSticker];
@@ -1153,7 +1142,7 @@ function updateUi() {
   $('resultPanel').inert = shooting;
   $('galleryLabel').textContent = !result ? 'Dari galeri' : selected.size ? 'Ganti dari galeri' : 'Tambah cadangan';
   const animated = hasBursts(photos.slice(0, n()));
-  $('gifBtn').hidden = $('gifDlBtn').hidden = !animated;
+  $('videoBtn').hidden = $('videoDlBtn').hidden = !animated;
   switchBtn.disabled = !cameraOn || shooting;
   $('selectPanel').hidden = result; $('resultPanel').hidden = !result;
   const empty = firstEmpty() >= 0, any = photos.some(Boolean);

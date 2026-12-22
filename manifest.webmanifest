@@ -1,7 +1,7 @@
 {
   "name": "Photobooth",
   "short_name": "Photobooth",
-  "description": "Photobooth di browser: pilih bingkai, foto dengan hitung mundur, tambah stiker, lalu unduh foto atau GIF.",
+  "description": "Photobooth di browser: pilih bingkai, foto dengan hitung mundur, tambah stiker, lalu unduh foto atau video HD.",
   "lang": "id",
   "id": "./",
   "start_url": "./",
