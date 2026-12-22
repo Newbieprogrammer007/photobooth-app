@@ -197,9 +197,21 @@
 </main>
 
 <dialog id="bgDialog" class="card fx-dialog" aria-labelledby="bgTitle">
-  <div class="fx-preview"><canvas id="bgPreview" aria-label="Pratinjau latar belakang"></canvas></div>
+  <div class="fx-preview"><canvas id="bgPreview" tabindex="0" aria-label="Pratinjau latar belakang" aria-describedby="bgHint"></canvas></div>
   <div class="bg-controls">
+    <div id="bgMove" class="fx-tabs" role="group" aria-label="Pilih bagian yang ingin digeser dan diperbesar">
+      <button type="button" data-move="print">Hasil foto</button>
+      <button type="button" data-move="back">Latar</button>
+    </div>
     <div class="bg-scroll">
+      <div id="bgAdjust">
+        <div class="bg-size">
+          <label for="bgSize">Zoom <output id="bgPercent" for="bgSize"></output></label>
+          <button type="button" id="bgReset">Atur ulang</button>
+        </div>
+        <input id="bgSize" type="range" min="35" max="200" step="1" value="100">
+        <p class="hint" id="bgHint"></p>
+      </div>
       <h2 id="bgTitle">Latar belakang</h2>
       <div class="bg-choices" role="group" aria-label="Jenis latar">
         <button type="button" data-bg="none">Tanpa latar</button>
@@ -221,8 +233,6 @@
           <button type="button" data-arrange="tilt">Miring</button>
           <button type="button" data-arrange="pair">Kembar</button>
         </div>
-        <label class="bg-size" for="bgSize">Ukuran bingkai <output id="bgPercent" for="bgSize"></output></label>
-        <input id="bgSize" type="range" min="60" max="110" step="1" value="100">
       </div>
     </div>
     <div class="bg-actions">

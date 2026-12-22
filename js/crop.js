@@ -1,5 +1,6 @@
 import { cropArea, renderCropPreview } from './render.js';
 import { fishEyeExtent, fishEyePoint } from './fisheye.js';
+import { bindPanZoom } from './pan-zoom.js';
 
 const $ = id => document.getElementById(id);
 const dialog = $('cropDialog'), canvas = $('cropCanvas'), zoom = $('cropZoom');
@@ -9,7 +10,7 @@ export const defaultCrop = Object.freeze({ ...center, zoom: 1 });
 // Simpan perubahan sebagai draf sampai pengguna menekan Terapkan.
 export function editGalleryPhotos(frame, opts, initial, thumbnail, onApply) {
   const { sources } = opts;
-  const choices = $('cropChoices'), drafts = new Map(), pointers = new Map();
+  const choices = $('cropChoices'), drafts = new Map();
   const events = new AbortController();
   const listen = (el, type, fn) => el.addEventListener(type, fn, { signal: events.signal });
   let index, photo, slot, crop, raf = 0;
@@ -27,7 +28,7 @@ export function editGalleryPhotos(frame, opts, initial, thumbnail, onApply) {
     if (!raf) raf = requestAnimationFrame(paint);
   }
   function choose(i) {
-    pointers.clear();
+    clearPointers();
     index = i; photo = sources[i]; slot = frame.slots[i];
     crop = drafts.get(photo) ?? photo._crop;
     $('cropTitle').textContent = 'Atur foto ' + (i + 1);
@@ -69,43 +70,7 @@ export function editGalleryPhotos(frame, opts, initial, thumbnail, onApply) {
     drafts.set(photo, crop);
     update();
   }
-  function gesture() {
-    const [a, b = a] = pointers.values();
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((a.clientX + b.clientX) / 2 - rect.left) / rect.width,
-      y: ((a.clientY + b.clientY) / 2 - rect.top) / rect.height,
-      distance: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
-    };
-  }
-  listen(canvas, 'pointerdown', e => {
-    if (e.button !== 0 || pointers.size >= 2) return;
-    canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, e);
-  });
-  listen(canvas, 'pointermove', e => {
-    if (!pointers.has(e.pointerId)) return;
-    const from = gesture();
-    pointers.set(e.pointerId, e);
-    const to = gesture();
-    move(crop.zoom * to.distance / from.distance, from, to);
-  });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    listen(canvas, type, e => pointers.delete(e.pointerId));
-  }
-  listen(canvas, 'wheel', e => {
-    e.preventDefault();
-    const r = canvas.getBoundingClientRect();
-    move(crop.zoom * Math.exp(-e.deltaY * (e.deltaMode ? .04 : .0015)),
-      { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
-  });
-  listen(canvas, 'keydown', e => {
-    const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (!delta) return;
-    e.preventDefault();
-    const step = e.shiftKey ? .1 : .02;
-    move(crop.zoom, center, { x: .5 + delta[0] * step, y: .5 + delta[1] * step });
-  });
+  const clearPointers = bindPanZoom(canvas, listen, () => crop.zoom, move);
   listen(zoom, 'input', () => move(+zoom.value / 100));
   listen($('cropLess'), 'click', () => move(crop.zoom - .25));
   listen($('cropMore'), 'click', () => move(crop.zoom + .25));
